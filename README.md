@@ -13,8 +13,7 @@ Aplicação para criar uma máquina virtual Hyper-V com o Windows 10 22H2 ou o W
 
 Não é necessária a instalação deste software. No entanto, se o pretender, basta correr o ficheiro `instalar.ps1` a partir do menu de contexto (lado direito do rato) do Windows 11:
 
-```Run with Powershell
-```
+> Run with Powershell
 
 Em alternativa, use a consola do Powershell.
 
@@ -48,3 +47,4 @@ A interface é uma aplicação WinUI 3 (Windows App SDK) em .NET 10. É preciso 
 ```powershell
 dotnet publish src\CriarVmWindows\CriarVmWindows.csproj -c Release -p:Platform=x64 -o publish
 ```
+
