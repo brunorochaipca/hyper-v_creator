@@ -11,11 +11,12 @@ Aplicação para criar uma máquina virtual Hyper-V com o Windows 10 22H2 ou o W
 
 ## Instalar
 
-Na pasta do repositório, ou depois de descarregar só o `instalar.ps1`:
+Não é necessária a instalação deste software. No entanto, se o pretender, basta correr o ficheiro `instalar.ps1` a partir do menu de contexto (lado direito do rato) do Windows 11:
 
-```powershell
-.\instalar.ps1
+```Run with Powershell
 ```
+
+Em alternativa, use a consola do Powershell.
 
 O script descarrega o `.zip` da última release, gera um MSIX assinado com um certificado desta máquina e abre-o. Fora de um clone do Git, vai buscar ao repositório o `packaging\empacotar.ps1` e o manifesto de cada vez que corre, para não gerar o pacote com os de uma versão antiga; num clone usa os que lá estão. O `.msix` e o `.cer` ficam em `packaging\` e o Git ignora-os. Se faltarem o [Trust My Msix](https://github.com/Chill-Astro/Trust-My-Msix), o Windows SDK ou o App Installer, abre uma janela do PowerShell que os instala com o winget.
 
