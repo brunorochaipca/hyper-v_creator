@@ -130,17 +130,26 @@ try {
 }
 
 # Quem descarrega só este script não traz o packaging\. Vai buscá-lo ao mesmo repositório.
+# Fora de um clone do Git volta a descarregá-lo sempre: uma cópia antiga do manifesto geraria um
+# pacote com o nome e a descrição de uma versão anterior. Num clone usa os ficheiros que lá estão.
 $packDir = Join-Path $root "packaging"
+$isCheckout = Test-Path -LiteralPath (Join-Path $root ".git")
 foreach ($name in @("empacotar.ps1", "AppxManifest.xml")) {
     $destino = Join-Path $packDir $name
-    if (Test-Path -LiteralPath $destino) { continue }
+    $existe = Test-Path -LiteralPath $destino
+    if ($existe -and $isCheckout) { continue }
     if (-not (Test-Path -LiteralPath $packDir)) {
         New-Item -ItemType Directory -Path $packDir | Out-Null
     }
     $url = "https://raw.githubusercontent.com/$repo/main/packaging/$name"
     Write-Host "A obter packaging\$name..."
     $ProgressPreference = "SilentlyContinue"
-    Invoke-WebRequest -Uri $url -OutFile $destino -Headers @{ "User-Agent" = "CriarVmWindows-instalador" }
+    try {
+        Invoke-WebRequest -Uri $url -OutFile $destino -Headers @{ "User-Agent" = "CriarVmWindows-instalador" }
+    } catch {
+        if (-not $existe) { throw }
+        Write-Host "Não consegui atualizar packaging\$name. Uso a cópia que já existe."
+    }
     $ProgressPreference = "Continue"
 }
 

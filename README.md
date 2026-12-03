@@ -17,7 +17,7 @@ Na pasta do repositório, ou depois de descarregar só o `instalar.ps1`:
 .\instalar.ps1
 ```
 
-O script descarrega o `.zip` da última release, gera um MSIX assinado com um certificado desta máquina e abre-o. Se o `packaging\empacotar.ps1` e o manifesto não estiverem ao lado, vai buscá-los ao repositório. O `.msix` e o `.cer` ficam em `packaging\` e o Git ignora-os. Se faltarem o [Trust My Msix](https://github.com/Chill-Astro/Trust-My-Msix), o Windows SDK ou o App Installer, abre uma janela do PowerShell que os instala com o winget.
+O script descarrega o `.zip` da última release, gera um MSIX assinado com um certificado desta máquina e abre-o. Fora de um clone do Git, vai buscar ao repositório o `packaging\empacotar.ps1` e o manifesto de cada vez que corre, para não gerar o pacote com os de uma versão antiga; num clone usa os que lá estão. O `.msix` e o `.cer` ficam em `packaging\` e o Git ignora-os. Se faltarem o [Trust My Msix](https://github.com/Chill-Astro/Trust-My-Msix), o Windows SDK ou o App Installer, abre uma janela do PowerShell que os instala com o winget.
 
 O Trust My Msix pede administrador e mete o certificado nas autoridades de raiz fidedignas. A aplicação continua a pedir administrador, porque cria a VM no Hyper-V. A chave privada fica em `packaging\certs` e não entra no Git.
 
