@@ -18,7 +18,7 @@ public sealed record DownloadEvent(int Percent, long DoneMb, long TotalMb) : Run
 /// <summary>Um problema previsto que o script explica em português (memória, espaço em disco, integridade do ISO).</summary>
 public sealed record RunNotice(string Kind, string Message);
 
-/// <summary>Texto curto a mostrar ao lado do passo atual (por exemplo "A verificar o ISO...").</summary>
+/// <summary>Texto curto a mostrar ao lado do passo atual (por exemplo "A verificar o ficheiro...").</summary>
 public sealed record DetailEvent(string Text) : RunnerEvent;
 
 /// <param name="CreatedVm">Nome da VM que esta execução chegou a criar (vazio se não chegou).</param>

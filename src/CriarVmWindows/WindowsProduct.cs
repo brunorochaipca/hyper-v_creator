@@ -8,10 +8,10 @@ public sealed class WindowsProduct
     /// <summary>"11", "10" ou "iso". Serve para o filtro do catálogo.</summary>
     public required string Family { get; init; }
 
-    /// <summary>Valor de -Win do Fido. Ignorado quando se usa um ISO próprio.</summary>
+    /// <summary>Versão do Windows pedida ao Windows Update ("10" ou "11"). Ignorada quando se usa um ISO próprio.</summary>
     public required string WindowsVersion { get; init; }
 
-    /// <summary>Valor de -Rel do Fido, por exemplo 26H2.</summary>
+    /// <summary>Versão de funcionalidades pedida ao Windows Update, por exemplo 26H2.</summary>
     public required string WindowsRelease { get; init; }
 
     public required string Title { get; init; }
@@ -40,7 +40,7 @@ public sealed class WindowsProduct
 }
 
 /// <summary>
-/// Versões que o Fido fixo (v1.72) consegue pedir à Microsoft, mais a opção de usar um ISO já descarregado.
+/// Versões que o catálogo descarrega do Windows Update, mais a opção de usar um ISO já descarregado.
 /// </summary>
 public static class WindowsCatalog
 {

@@ -10,10 +10,8 @@
   sessão ainda mostra "A preparar o Windows" e entra com a conta local. A instalação
   não ativa o Windows.
 
-  Corre numa consola elevada (o Hyper-V exige administrador).
-
-.EXAMPLE
-  .\win10vm.ps1 -Client LABWIN10
+  É chamado pela aplicação Criar VM Windows, que escolhe a imagem (.iso, .esd ou .wim) e a descarrega
+  pelo catálogo com -DownloadOnly. Corre numa consola elevada (o Hyper-V exige administrador).
 
 .EXAMPLE
   .\win10vm.ps1 -Client LABWIN10 -IsoPath D:\ISO\Win10.iso -VSwitch 'Default Switch'
@@ -30,7 +28,7 @@ param(
     # Lista os ISO descarregados para a pasta de ISOs (PASTA:caminho e ISO:<tamanho><tab><nome><tab><caminho>).
     [switch]$ListIsos,
 
-    # Descarrega o ISO oficial para a pasta de ISOs e termina, sem criar uma VM.
+    # Descarrega a edição pedida (-WindowsVersion, -Release, -Edition) para a pasta de imagens e termina, sem criar uma VM.
     [switch]$DownloadOnly,
 
     # Só arranca a VM -Client que já existe (por exemplo, depois de faltar memória) e abre a ligação.
@@ -64,10 +62,7 @@ param(
 
     [string]$Password = "Lab12345",
 
-    # Expressão usada pelo Fido. ^Portuguese$ é Portugal; o Brasil é "Portuguese (Brazil)".
-    [string]$Language = "^Portuguese$",
-
-    # Versão pedida ao Fido. O Fido v1.72 só tem Windows 11 26H2 e Windows 10 22H2.
+    # Versão pedida na descarga (-DownloadOnly).
     [ValidateSet("10", "11")]
     [string]$WindowsVersion = "10",
 
@@ -78,34 +73,21 @@ param(
     [ValidateSet("Pro", "Home")]
     [string]$Edition = "Pro",
 
-    # Imagem dentro do ISO. No ISO da Microsoft o nome fica em inglês.
+    # Imagem dentro do ISO. O nome fica em inglês.
     [string]$ImageName = "Windows 10 Pro",
 
-    # Se o ISO já estiver descarregado, passa o caminho e o Fido não corre.
+    # Imagem a instalar (.iso, .esd ou .wim). Obrigatória para criar uma VM.
     [string]$IsoPath,
 
-    # SHA-256 esperado do ISO (opcional). Se for dado e não coincidir, a criação para antes de gastar tempo.
+    # SHA-256 esperado do ficheiro (opcional). Se for dado e não coincidir, a criação para antes de gastar tempo.
     [ValidatePattern('^([0-9A-Fa-f]{64})?$')]
     [string]$IsoSha256
 )
 
 $ErrorActionPreference = "Stop"
 
-# Na consola, -WindowsVersion 11 sem -ImageName ia procurar "Windows 10 Pro" dentro do ISO do Windows 11.
-if ($WindowsVersion -eq "11" -and $ImageName -eq "Windows 10 Pro") {
-    $ImageName = "Windows 11 Pro"
-}
-
-# O Fido é descarregado de uma versão fixa e o ficheiro é verificado, em vez de usar o "master".
-# Para atualizar: escolhe uma versão em https://github.com/pbatard/Fido/releases e calcula o SHA-256 do Fido.ps1 dessa versão.
-$FidoVersion = "v1.72"
-$FidoCommit = "266084e3765ab8bf96767bd55c51b0ee70934551"
-$FidoSha256 = "89A26B4A8BE2721E610BA3F563EC44024E6CF7975938EE5B61D624D2BFBF4643"
-
 # Espaço mínimo estimado: o Windows 10 aplicado ocupa cerca de 15 GB e o disco dinâmico cresce com o uso.
 $WindowsNeedGb = 20
-$IsoNeedGb = 6
-$script:IsoWasDownloaded = $false
 
 function Test-Administrator {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -390,83 +372,17 @@ function Get-EditionImage([string]$Destination, [string]$WindowsVersion, [string
     Remove-Item -LiteralPath $parts -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-function Get-MicrosoftIso([string]$Destination, [string]$FidoLanguage, [string]$WindowsVersion = "10", [string]$Release = "22H2") {
-    if ((Test-Path $Destination) -and ((Get-Item $Destination).Length -gt 4GB)) {
-        Write-Host "ISO já presente: $Destination"
-        return
-    }
-    if (Test-Path $Destination) { Remove-Item $Destination -Force }
-
-    $fido = Join-Path $env:TEMP "Fido-$FidoVersion.ps1"
-    Write-Host "A obter o Fido $FidoVersion..."
-    Invoke-WebRequest -UseBasicParsing -Uri "https://raw.githubusercontent.com/pbatard/Fido/$FidoCommit/Fido.ps1" -OutFile $fido
-    $fidoHash = (Get-FileHash -LiteralPath $fido -Algorithm SHA256).Hash
-    if ($fidoHash -ne $FidoSha256) {
-        Remove-Item -LiteralPath $fido -Force -ErrorAction SilentlyContinue
-        throw "INTEGRIDADE: O Fido descarregado não é o esperado (SHA-256 $fidoHash em vez de $FidoSha256). Por segurança não foi executado."
-    }
-
-    Write-Host "A pedir o link do ISO à Microsoft (Windows $WindowsVersion $Release, $FidoLanguage, x64)..."
-    $output = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $fido -Win $WindowsVersion -Rel $Release -Ed "Home/Pro" -Lang $FidoLanguage -Arch "x64" -GetUrl
-    if ($LASTEXITCODE -ne 0) {
-        $joined = $output -join "`n"
-        if ($joined -match 'Sentinel') {
-            $page = if ($WindowsVersion -eq "11") { "windows11" } else { "windows10" }
-            throw "A Microsoft recusou o link automático (Sentinel). O pedido do ISO foi bloqueado nesta rede. Descarrega o ficheiro em https://www.microsoft.com/software-download/$page e, no separador Criar, escolhe «Procurar no PC…»."
-        }
-        throw "O Fido não devolveu o link (código $LASTEXITCODE). $joined"
-    }
-    $url = @($output) | Where-Object { "$_" -match "^https://" } | Select-Object -Last 1
-    if (-not $url) {
-        throw "A resposta da Microsoft não trouxe um link.`n$($output -join "`n")"
-    }
-
-    Write-Host "A descarregar o ISO para $Destination"
-    Write-Host "O link da Microsoft expira ao fim de 24 horas. Se a descarga falhar, volta a correr o script."
-    $script:IsoWasDownloaded = $true
-    Import-Module BitsTransfer
-    # A descarga corre em segundo plano para se poder comunicar o progresso (##DESCARGA:percentagem|MB feitos|MB totais).
-    $job = Start-BitsTransfer -Source $url -Destination $Destination -DisplayName "CriarVmWindows" -Asynchronous
-    try {
-        while ($true) {
-            $job = Get-BitsTransfer -JobId $job.JobId
-            $state = [string]$job.JobState
-            if ($state -eq "Transferred") { break }
-            if ($state -in "Error", "Cancelled") {
-                throw "A descarga do ISO falhou ($state). $($job.ErrorDescription)"
-            }
-            if ($state -eq "Suspended") { Resume-BitsTransfer -BitsJob $job -Asynchronous | Out-Null }
-            if ($job.BytesTotal -gt 0 -and $job.BytesTotal -lt [uint64]::MaxValue) {
-                $percent = [int](100 * $job.BytesTransferred / $job.BytesTotal)
-                $doneMb = [int]($job.BytesTransferred / 1MB)
-                $totalMb = [int]($job.BytesTotal / 1MB)
-                Write-Host "##DESCARGA:$percent|$doneMb|$totalMb"
-            }
-            Start-Sleep -Seconds 1
-        }
-        Complete-BitsTransfer -BitsJob $job
-    } catch {
-        Remove-BitsTransfer -BitsJob $job -ErrorAction SilentlyContinue
-        throw
-    }
-}
-
 function Get-DriveRoot([string]$AnyPath) {
     return [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($AnyPath))
 }
 
 # Confirma que cada unidade envolvida tem espaço antes de descarregar ou copiar o que for.
-function Stop-IfDiskIsLow([string]$VmFolder, [string]$Iso, [bool]$NeedsDownload, [int]$DiskSizeGb) {
+function Stop-IfDiskIsLow([string]$VmFolder, [int]$DiskSizeGb) {
     $needs = @{}
     $reasons = @{}
     $vmRoot = Get-DriveRoot $VmFolder
     $needs[$vmRoot] = [int64]$WindowsNeedGb * 1GB
     $reasons[$vmRoot] = @("o Windows instalado (cerca de $WindowsNeedGb GB)")
-    if ($NeedsDownload) {
-        $isoRoot = Get-DriveRoot $Iso
-        $needs[$isoRoot] = [int64]$needs[$isoRoot] + [int64]$IsoNeedGb * 1GB
-        $reasons[$isoRoot] = @($reasons[$isoRoot]) + "o ISO (cerca de $IsoNeedGb GB)"
-    }
 
     foreach ($root in $needs.Keys) {
         if ($root.StartsWith("\\")) {
@@ -490,17 +406,17 @@ function Stop-IfDiskIsLow([string]$VmFolder, [string]$Iso, [bool]$NeedsDownload,
     }
 }
 
-# Calcula o SHA-256 quando há um valor esperado ou quando o ISO acabou de ser descarregado.
-function Confirm-IsoHash([string]$Iso, [string]$Expected, [bool]$Downloaded) {
-    if (-not $Expected -and -not $Downloaded) { return }
-    Write-Host "##DETALHE:A verificar o ISO..."
-    Write-Host "A calcular o SHA-256 do ISO (demora cerca de um minuto)..."
+# Calcula o SHA-256 do ficheiro quando há um valor esperado.
+function Confirm-IsoHash([string]$Iso, [string]$Expected) {
+    if (-not $Expected) { return }
+    Write-Host "##DETALHE:A verificar o ficheiro..."
+    Write-Host "A calcular o SHA-256 do ficheiro (pode demorar um minuto)..."
     $actual = (Get-FileHash -LiteralPath $Iso -Algorithm SHA256).Hash
-    Write-Host "SHA-256 do ISO: $actual"
-    if ($Expected -and ($actual -ne $Expected.Trim().ToUpperInvariant())) {
-        throw "INTEGRIDADE: O SHA-256 do ISO ($actual) não coincide com o esperado ($($Expected.Trim().ToUpperInvariant())). O ISO pode estar corrompido ou não ser o que esperas."
+    Write-Host "SHA-256 do ficheiro: $actual"
+    if ($actual -ne $Expected.Trim().ToUpperInvariant()) {
+        throw "INTEGRIDADE: O SHA-256 do ficheiro ($actual) não coincide com o esperado ($($Expected.Trim().ToUpperInvariant())). O ficheiro pode estar corrompido ou não ser o que esperas."
     }
-    if ($Expected) { Write-Host "O SHA-256 coincide com o esperado." }
+    Write-Host "O SHA-256 coincide com o esperado."
 }
 
 # Lê as edições de um ISO montado. $Root pode ser "E:\" ou o caminho do volume (\\?\Volume{...}\).
@@ -1174,22 +1090,16 @@ Stop-IfMemoryIsLow -StartupGb $StartMem
 
 $computerName = Get-SafeComputerName $Client $UserName
 $disk = Join-Path $Path "$Client.vhdx"
-$imageWasSupplied = $PSBoundParameters.ContainsKey("IsoPath") -and $IsoPath
-if (-not $IsoPath) {
-    $IsoPath = Join-Path $Path "Win${WindowsVersion}_${Release}_pt-PT_x64.iso"
-}
 if (Test-Path $disk) { throw "O disco já existe: $disk" }
 
-$imagePresent = (Test-Path -LiteralPath $IsoPath) -and ((Get-Item -LiteralPath $IsoPath).Length -gt 1GB)
-if ($imageWasSupplied -and -not $imagePresent) { throw "A imagem '$IsoPath' não existe ou está incompleta." }
-$needsDownload = -not $imagePresent
-Stop-IfDiskIsLow -VmFolder $Path -Iso $IsoPath -NeedsDownload $needsDownload -DiskSizeGb $DiskSize
+if (-not $IsoPath) { throw "Indica com -IsoPath a imagem a instalar (.iso, .esd ou .wim)." }
+if (-not ((Test-Path -LiteralPath $IsoPath) -and ((Get-Item -LiteralPath $IsoPath).Length -gt 1GB))) {
+    throw "A imagem '$IsoPath' não existe ou está incompleta."
+}
+Stop-IfDiskIsLow -VmFolder $Path -DiskSizeGb $DiskSize
 
 Write-Host "##ISO:$IsoPath"
-if ($needsDownload) {
-    Get-MicrosoftIso -Destination $IsoPath -FidoLanguage $Language -WindowsVersion $WindowsVersion -Release $Release
-}
-Confirm-IsoHash -Iso $IsoPath -Expected $IsoSha256 -Downloaded $script:IsoWasDownloaded
+Confirm-IsoHash -Iso $IsoPath -Expected $IsoSha256
 
 Write-Host "##PASSO:2"
 Write-Host "A criar o disco de '$Client'..."
