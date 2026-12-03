@@ -80,7 +80,7 @@ public sealed partial class MainWindow : Window
             });
         }
         UpdateNameHint();
-        VersionText.Text = $"Versão {AppVersion()}";
+        UpdateVersionText(Nav.IsPaneOpen);
 
         AppWindow.Closing += AppWindow_Closing;
         Root.Loaded += async (_, _) =>
@@ -94,6 +94,32 @@ public sealed partial class MainWindow : Window
     }
 
     // ----- Janela -----
+
+    // Estes eventos disparam no início da animação (PaneOpened/PaneClosed só no fim), por isso o texto muda a tempo.
+    private void Nav_PaneOpening(NavigationView sender, object args) => UpdateVersionText(open: true);
+
+    private void Nav_PaneClosing(NavigationView sender, NavigationViewPaneClosingEventArgs args) => UpdateVersionText(open: false);
+
+    // Com o menu aberto diz «Versão 3.0.0»; encolhido só cabe o número, centrado na faixa estreita.
+    private void UpdateVersionText(bool open)
+    {
+        if (open)
+        {
+            VersionText.Text = $"Versão {AppVersion()}";
+            VersionText.Width = double.NaN;
+            VersionText.TextAlignment = TextAlignment.Left;
+            VersionText.Margin = new Thickness(16, 0, 16, 12);
+        }
+        else
+        {
+            // O contentor do rodapé ajusta-se ao texto, por isso o texto ocupa a faixa toda e centra-se nela.
+            VersionText.Text = AppVersion();
+            VersionText.Width = Nav.CompactPaneLength;
+            VersionText.TextAlignment = TextAlignment.Center;
+            VersionText.Margin = new Thickness(0, 0, 0, 12);
+        }
+        VersionText.HorizontalAlignment = HorizontalAlignment.Left;
+    }
 
     private static string AppVersion()
     {

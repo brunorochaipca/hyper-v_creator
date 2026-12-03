@@ -8,14 +8,14 @@
   <Identity
     Name="CriarVmWindows"
     Publisher="CN=CriarVmWindows"
-    Version="3.0.0.0"
+    Version="3.0.1.0"
     ProcessorArchitecture="x64" />
 
   <Properties>
-    <DisplayName>Criar VM Windows 10</DisplayName>
+    <DisplayName>Criar VM Windows</DisplayName>
     <PublisherDisplayName>CriarVmWindows</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
-    <Description>Cria uma máquina virtual Hyper-V com o Windows 10 22H2 já instalado.</Description>
+    <Description>Cria uma máquina virtual Hyper-V com o Windows 10 ou 11 já instalado.</Description>
   </Properties>
 
   <Dependencies>
@@ -29,8 +29,8 @@
   <Applications>
     <Application Id="App" Executable="CriarVmWindows.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
-        DisplayName="Criar VM Windows 10"
-        Description="Cria uma máquina virtual Hyper-V com o Windows 10 22H2 já instalado."
+        DisplayName="Criar VM Windows"
+        Description="Cria uma máquina virtual Hyper-V com o Windows 10 ou 11 já instalado."
         BackgroundColor="transparent"
         Square150x150Logo="Assets\Square150x150Logo.png"
         Square44x44Logo="Assets\Square44x44Logo.png" />

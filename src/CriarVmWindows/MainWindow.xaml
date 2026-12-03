@@ -126,7 +126,8 @@
         <NavigationView x:Name="Nav" Grid.Row="1"
                         PaneDisplayMode="Left" IsBackButtonVisible="Collapsed" IsSettingsVisible="False"
                         OpenPaneLength="220" AlwaysShowHeader="False"
-                        SelectionChanged="Nav_SelectionChanged">
+                        SelectionChanged="Nav_SelectionChanged"
+                        PaneOpening="Nav_PaneOpening" PaneClosing="Nav_PaneClosing">
             <NavigationView.MenuItems>
                 <NavigationViewItem x:Name="CreateNav" Content="Criar" Tag="create">
                     <NavigationViewItem.Icon>
@@ -146,6 +147,7 @@
             </NavigationView.MenuItems>
             <NavigationView.PaneFooter>
                 <TextBlock x:Name="VersionText" Margin="16,0,16,12"
+                           TextWrapping="NoWrap" TextTrimming="None"
                            Style="{StaticResource CaptionTextBlockStyle}"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
             </NavigationView.PaneFooter>
