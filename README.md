@@ -1,13 +1,13 @@
-# Criar VM Windows 10
+# Criar VM Windows
 
-Aplicação para criar uma máquina virtual Hyper-V com o Windows 10 22H2 já instalado. A VM arranca no ambiente de trabalho e entra com uma conta local, sem passar pelo instalador.
+Aplicação para criar uma máquina virtual Hyper-V com o Windows 10 22H2 ou o Windows 11 26H2 já instalado. A VM arranca no ambiente de trabalho e entra com uma conta local, sem passar pelo instalador.
 
 ## Requisitos
 
 - Windows com o Hyper-V ativo
 - Permissão de administrador
 - Cerca de 5 GB de RAM livre. Se não houver, a aplicação pede para libertar memória e não inicia a VM
-- Espaço para o ISO e para um disco dinâmico de 100 GB
+- Espaço para a imagem do Windows (cerca de 16 GB livres durante a descarga) e para um disco dinâmico de 100 GB
 
 ## Instalar
 
@@ -25,13 +25,16 @@ O Trust My Msix pede administrador e mete o certificado nas autoridades de raiz 
 
 1. Extrai a pasta publicada (ou o zip da release). `CriarVmWindows.exe` e `win10vm.ps1` têm de ficar na mesma pasta.
 2. Abre o executável. O Windows pede permissão de administrador.
-3. Escolhe descarregar o ISO oficial em português de Portugal ou indica um ISO que já tenhas. Com um ISO próprio, a lista de edições é lida do próprio ficheiro.
-4. Indica o nome da VM, o utilizador e a palavra-passe, e carrega em **Criar a VM**.
-5. Acompanha os cinco passos e a percentagem da descarga. Podes cancelar a qualquer momento: o que foi criado nessa execução (VM, disco, descarga) é removido.
+3. Na página **Catálogo**, descarrega o Windows em português de Portugal (Home ou Pro). A descarga mostra a percentagem e, depois, a fase em que a imagem é montada; quando termina, a barra do catálogo tem o botão **Criar VM**. Em alternativa, na página **Criar**, **Procurar no PC…** usa um `.iso`, `.esd` ou `.wim` que já tenhas.
+4. Na página **Criar**, a caixa **Imagem do Windows** mostra a imagem escolhida, com a edição, o ficheiro e o tamanho. A edição só se escolhe quando o ficheiro tem várias (um ISO próprio, lido do próprio ficheiro). Se ainda não há nenhuma imagem, a caixa avisa e leva ao catálogo.
+5. Indica o nome da VM, o utilizador e a palavra-passe, e carrega em **Criar a VM**.
+6. Acompanha os cinco passos. Podes cancelar a qualquer momento: o que foi criado nessa execução (VM e disco) é removido.
 
-Antes de descarregar ou copiar o que for, o script confirma que o Hyper-V responde, que há memória livre e que as unidades envolvidas têm espaço (cerca de 20 GB para o Windows e 6 GB para o ISO). Se indicares o **SHA-256 esperado do ISO** em Opções avançadas, a criação pára se o ISO não coincidir; um ISO acabado de descarregar mostra sempre o seu SHA-256 no registo. O Fido, que obtém o link oficial da Microsoft, é descarregado de uma versão fixa (v1.72) e só corre se o SHA-256 do ficheiro for o esperado; para atualizar a versão, altera as três variáveis `$Fido…` no início do `win10vm.ps1`.
+Antes de descarregar ou copiar o que for, o script confirma que o Hyper-V responde, que há memória livre e que as unidades envolvidas têm espaço (cerca de 20 GB para o Windows e 16 GB para a descarga). As partes descarregadas pelo catálogo são verificadas uma a uma contra o SHA-1 publicado. Se escolheres um ficheiro com **Procurar no PC…**, aparece em Opções avançadas o campo **SHA-256 esperado do ficheiro**: se o indicares, a criação pára caso o ficheiro não coincida. Na consola, sem `-IsoPath`, o `win10vm.ps1` obtém o ISO com o Fido, que é descarregado de uma versão fixa (v1.72) e só corre se o SHA-256 do ficheiro for o esperado; para atualizar a versão, altera as três variáveis `$Fido…` no início do script.
 
 A cópia do Windows demora vários minutos. A primeira sessão mostra "A preparar o Windows" e entra sozinha. O Windows não fica ativado. No fim, **Abrir ligação à VM** abre a consola da VM e, em **Detalhes**, podes copiar ou guardar o registo (a palavra-passe não aparece nele).
+
+**Credenciais guardadas.** Por omissão, a aplicação guarda o utilizador e a palavra-passe escolhidos ao criar a VM (a caixa «Guardar estas credenciais no gestor de VMs», em Conta local). Mais tarde, na página **Máquinas**, o botão **Credenciais** mostra a conta, deixa copiar o utilizador e a palavra-passe e permite esquecê-las. Para uma VM sem credenciais guardadas (por exemplo, criada fora da aplicação) o mesmo botão deixa guardar uma conta. Desmarca a caixa se não queres que fiquem guardadas. O ficheiro é `%LocalAppData%\CriarVmWindows\credentials.json` e a palavra-passe fica cifrada com o DPAPI para a tua conta do Windows, por isso outro utilizador ou outro PC que copie o ficheiro não a consegue ler. Ao eliminar uma VM em Máquinas, as credenciais dela são esquecidas. A aplicação não confirma, depois, se a palavra-passe guardada continua a ser a da VM: se a alterares dentro do Windows, volta a guardá-la.
 
 Se a sessão avançada recusar a entrada («tem de ter o direito de iniciar sessão através dos Serviços de Ambiente Remoto»), carrega em **Corrigir Sessão Avançada**, no canto esquerdo do rodapé, quando a VM acabar de ser criada. A VM é desligada, a conta é posta nos Administradores e no Ambiente de Trabalho Remoto, e a VM volta a ligar-se (cerca de um a dois minutos). Se o nome da conta for igual ao da VM, o computador chama-se `NOME-PC`, porque com o mesmo nome o Windows não aceita a conta nos Administradores.
 

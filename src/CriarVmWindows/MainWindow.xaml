@@ -8,7 +8,6 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <Grid.Resources>
@@ -37,245 +36,424 @@
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 </Grid>
             </DataTemplate>
+
+            <DataTemplate x:Key="CatalogTemplate" x:DataType="local:CatalogEntry">
+                <Border Style="{StaticResource Card}" Margin="0,0,0,12">
+                    <StackPanel Spacing="8">
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Spacing="4">
+                                <TextBlock Text="{x:Bind Heading}" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                <TextBlock Text="{x:Bind EditionsLabel}" Style="{StaticResource FieldHint}" />
+                                <TextBlock Text="{x:Bind Summary}" Style="{StaticResource FieldHint}" />
+                                <TextBlock Text="{x:Bind Status, Mode=OneWay}" Style="{StaticResource FieldHint}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="8">
+                                <Button Content="{x:Bind ActionLabel, Mode=OneWay}"
+                                        MinWidth="120" HorizontalAlignment="Stretch"
+                                        IsEnabled="{x:Bind IsActionEnabled, Mode=OneWay}"
+                                        Visibility="{x:Bind DownloadVisibility, Mode=OneWay}"
+                                        Tag="{x:Bind ProductId}" Click="CatalogAction_Click" />
+                                <Button Content="Eliminar"
+                                        MinWidth="120" HorizontalAlignment="Stretch"
+                                        IsEnabled="{x:Bind IsActionEnabled, Mode=OneWay}"
+                                        Visibility="{x:Bind DeleteVisibility, Mode=OneWay}"
+                                        Tag="{x:Bind ProductId}" Click="CatalogDelete_Click" />
+                            </StackPanel>
+                        </Grid>
+                        <ProgressBar Maximum="100" Value="{x:Bind Progress, Mode=OneWay}"
+                                     IsIndeterminate="{x:Bind IsIndeterminate, Mode=OneWay}"
+                                     Visibility="{x:Bind ProgressVisibility, Mode=OneWay}" />
+                    </StackPanel>
+                </Border>
+            </DataTemplate>
+
+            <DataTemplate x:Key="VmTemplate" x:DataType="local:VmListItem">
+                <Border Style="{StaticResource Card}" Margin="0,0,0,12">
+                    <StackPanel Spacing="8">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="{x:Bind Name}" Style="{StaticResource BodyStrongTextBlockStyle}"
+                                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                            <Border Grid.Column="1" Padding="8,2" CornerRadius="4"
+                                    Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                                <TextBlock Text="{x:Bind StateLabel}" FontSize="12" />
+                            </Border>
+                        </Grid>
+                        <TextBlock Text="{x:Bind Details}" Style="{StaticResource FieldHint}" />
+                        <TextBlock Text="{x:Bind DiskLabel}" Style="{StaticResource FieldHint}" />
+                        <TextBlock Text="{x:Bind CredentialLabel}" Style="{StaticResource FieldHint}" />
+                        <!-- Três grupos separados por uma linha: arrancar | abrir e parar | gerir. -->
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button Content="Iniciar" Tag="{x:Bind Name}" IsEnabled="{x:Bind CanStart}" Click="StartVm_Click"
+                                    ToolTipService.ToolTip="Arranca a máquina virtual, como carregar no botão de um PC, e abre a janela dela" />
+
+                            <Rectangle Width="1" Height="20" Margin="4,0" VerticalAlignment="Center"
+                                       Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+                            <Button Content="Ligar" Tag="{x:Bind Name}" Click="ConnectVm_Click"
+                                    ToolTipService.ToolTip="Só abre a janela para ver e usar a máquina. Não a arranca: ela já tem de estar a correr" />
+                            <Button Content="Desligar" Tag="{x:Bind Name}" IsEnabled="{x:Bind CanStop}" Click="StopVm_Click"
+                                    ToolTipService.ToolTip="Desliga a máquina virtual (o Windows dentro dela encerra primeiro)" />
+
+                            <Rectangle Width="1" Height="20" Margin="4,0" VerticalAlignment="Center"
+                                       Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+                            <Button Content="Eliminar" Tag="{x:Bind Name}" Click="DeleteVm_Click"
+                                    ToolTipService.ToolTip="Apaga a máquina virtual do Hyper-V" />
+                            <Button Content="Credenciais" Tag="{x:Bind Name}" Click="Credentials_Click"
+                                    ToolTipService.ToolTip="Ver, copiar ou guardar o utilizador e a palavra-passe desta máquina" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </DataTemplate>
         </Grid.Resources>
 
-        <!-- Barra de título integrada (Mica) -->
         <Grid x:Name="AppTitleBar" Grid.Row="0" Height="40">
             <StackPanel Orientation="Horizontal" Spacing="10" Margin="16,0,0,0" VerticalAlignment="Center">
                 <FontIcon Glyph="&#xE7F8;" FontSize="14" />
-                <TextBlock x:Name="TitleText" Text="Criar VM Windows 10"
+                <TextBlock x:Name="TitleText" Text="Criar VM Windows"
                            Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
             </StackPanel>
         </Grid>
 
-        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-            <StackPanel MaxWidth="820" Margin="24,0,24,24" Spacing="12">
+        <NavigationView x:Name="Nav" Grid.Row="1"
+                        PaneDisplayMode="Left" IsBackButtonVisible="Collapsed" IsSettingsVisible="False"
+                        OpenPaneLength="220" AlwaysShowHeader="False"
+                        SelectionChanged="Nav_SelectionChanged">
+            <NavigationView.MenuItems>
+                <NavigationViewItem x:Name="CreateNav" Content="Criar" Tag="create">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE710;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="CatalogNav" Content="Catálogo" Tag="catalog">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE8FD;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="MachinesNav" Content="Máquinas" Tag="machines">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE7F4;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+            </NavigationView.MenuItems>
+            <NavigationView.PaneFooter>
+                <TextBlock x:Name="VersionText" Margin="16,0,16,12"
+                           Style="{StaticResource CaptionTextBlockStyle}"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </NavigationView.PaneFooter>
 
-                <StackPanel x:Name="IntroPanel" Spacing="2" Margin="0,4,0,8">
-                    <TextBlock Text="Criar VM Windows 10" Style="{StaticResource TitleTextBlockStyle}" />
-                    <TextBlock Text="Cria uma máquina virtual Hyper-V com o Windows já instalado. Arranca no ambiente de trabalho, sem passar pelo instalador."
-                               Style="{StaticResource FieldHint}" />
-                </StackPanel>
+            <Grid>
+                <!-- Catálogo de versões -->
+                <ScrollViewer x:Name="CatalogPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                    <StackPanel MaxWidth="860" Margin="24,8,24,24" Spacing="16">
+                        <StackPanel Spacing="2">
+                            <TextBlock Text="Descarregar Windows" Style="{StaticResource TitleTextBlockStyle}" />
+                            <TextBlock Style="{StaticResource FieldHint}"
+                                       Text="As imagens do Windows vêm diretamente da Microsoft (Windows Update), em português de Portugal, e ficam guardadas para as escolheres ao criar uma VM. Podes eliminar as que já não precisas." />
+                        </StackPanel>
+                        <InfoBar x:Name="CatalogBar" IsOpen="False" IsClosable="True">
+                            <InfoBar.ActionButton>
+                                <Button x:Name="CatalogBarAction" Content="Criar VM" Visibility="Collapsed" Click="GoToCreate_Click" />
+                            </InfoBar.ActionButton>
+                        </InfoBar>
+                        <ItemsControl x:Name="CatalogList" ItemTemplate="{StaticResource CatalogTemplate}" />
+                    </StackPanel>
+                </ScrollViewer>
 
-                <InfoBar x:Name="HyperVBar" IsOpen="False" IsClosable="False" Severity="Warning"
-                         Title="O Hyper-V não está disponível" />
-
-                <ContentControl x:Name="FormPanel" IsTabStop="False" HorizontalContentAlignment="Stretch">
-                <StackPanel Spacing="12">
-
-                    <!-- ISO -->
-                    <Border Style="{StaticResource Card}">
-                        <StackPanel Spacing="12">
-                            <TextBlock Text="Imagem do Windows" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                            <RadioButtons x:Name="IsoSourceRadio" SelectedIndex="0"
-                                          SelectionChanged="IsoSourceRadio_SelectionChanged">
-                                <x:String>Descarregar o Windows 10 22H2 em português de Portugal</x:String>
-                                <x:String>Usar um ISO que já tenho</x:String>
-                            </RadioButtons>
-
-                            <StackPanel x:Name="IsoFilePanel" Spacing="4" Visibility="Collapsed">
-                                <Grid ColumnSpacing="8">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBox x:Name="IsoPathBox" PlaceholderText="C:\ISO\Win10.iso"
-                                             TextChanged="IsoPathBox_TextChanged" LostFocus="IsoPathBox_LostFocus" />
-                                    <Button x:Name="BrowseIsoButton" Grid.Column="1" Content="Procurar…"
-                                            Click="BrowseIsoButton_Click" />
-                                </Grid>
-                                <TextBlock x:Name="IsoError" Style="{StaticResource FieldError}" />
+                <!-- Máquinas já criadas -->
+                <ScrollViewer x:Name="MachinesPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                    <StackPanel MaxWidth="860" Margin="24,8,24,24" Spacing="16">
+                        <Grid>
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="Máquinas virtuais" Style="{StaticResource TitleTextBlockStyle}" />
+                                <TextBlock x:Name="MachinesHint" Style="{StaticResource FieldHint}"
+                                           Text="As VMs que estão neste Hyper-V. Iniciar abre também a ligação." />
                             </StackPanel>
-
-                            <StackPanel Spacing="4">
-                                <Grid ColumnSpacing="8">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <ComboBox x:Name="EditionBox" Header="Edição dentro do ISO"
-                                              HorizontalAlignment="Stretch" SelectionChanged="Field_Changed" />
-                                    <ProgressRing x:Name="EditionRing" Grid.Column="1" Width="20" Height="20"
-                                                  VerticalAlignment="Bottom" Margin="0,0,4,8" IsActive="False" Visibility="Collapsed" />
-                                </Grid>
-                                <TextBlock x:Name="EditionError" Style="{StaticResource FieldError}" />
-                                <TextBlock x:Name="EditionHint" Style="{StaticResource FieldHint}" Visibility="Collapsed" />
-                            </StackPanel>
-                        </StackPanel>
-                    </Border>
-
-                    <!-- VM -->
-                    <Border Style="{StaticResource Card}">
-                        <StackPanel Spacing="4">
-                            <TextBlock Text="Máquina virtual" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,0,0,8" />
-                            <TextBox x:Name="NameBox" Header="Nome" Text="LABWIN10" TextChanged="NameBox_TextChanged" />
-                            <TextBlock x:Name="NameError" Style="{StaticResource FieldError}" />
-                            <TextBlock x:Name="NameHint" Style="{StaticResource FieldHint}" />
-                        </StackPanel>
-                    </Border>
-
-                    <!-- Conta -->
-                    <Border Style="{StaticResource Card}">
-                        <StackPanel Spacing="4">
-                            <TextBlock Text="Conta local" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,0,0,8" />
-                            <TextBox x:Name="UserBox" Header="Utilizador" Text="Lab" TextChanged="Field_TextChanged" />
-                            <TextBlock x:Name="UserError" Style="{StaticResource FieldError}" />
-                            <PasswordBox x:Name="PasswordBox" Header="Palavra-passe" Password="Lab12345"
-                                         PasswordRevealMode="Peek" PasswordChanged="PasswordBox_PasswordChanged" Margin="0,8,0,0" />
-                            <TextBlock x:Name="PasswordError" Style="{StaticResource FieldError}" />
-                        </StackPanel>
-                    </Border>
-
-                    <!-- Avançadas -->
-                    <Expander x:Name="AdvancedExpander" Header="Opções avançadas"
-                              HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
-                        <Expander.Content>
-                            <StackPanel Spacing="12">
-                                <Grid ColumnSpacing="12" RowSpacing="12">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="Auto" />
-                                        <RowDefinition Height="Auto" />
-                                        <RowDefinition Height="Auto" />
-                                    </Grid.RowDefinitions>
-
-                                    <NumberBox x:Name="StartMemBox" Header="Memória inicial (GB)" Value="4" Minimum="2" Maximum="64"
-                                               SpinButtonPlacementMode="Inline" SmallChange="1" HorizontalAlignment="Stretch"
-                                               ValueChanged="Field_ValueChanged" />
-                                    <NumberBox x:Name="MaxMemBox" Grid.Column="1" Header="Memória máxima (GB)" Value="8" Minimum="2" Maximum="64"
-                                               SpinButtonPlacementMode="Inline" SmallChange="1" HorizontalAlignment="Stretch"
-                                               ValueChanged="Field_ValueChanged" />
-
-                                    <NumberBox x:Name="CpuBox" Grid.Row="1" Header="Processadores" Value="4" Minimum="1" Maximum="64"
-                                               SpinButtonPlacementMode="Inline" SmallChange="1" HorizontalAlignment="Stretch"
-                                               ValueChanged="Field_ValueChanged" />
-                                    <NumberBox x:Name="DiskBox" Grid.Row="1" Grid.Column="1" Header="Disco dinâmico (GB)" Value="100" Minimum="40" Maximum="2000"
-                                               SpinButtonPlacementMode="Inline" SmallChange="10" HorizontalAlignment="Stretch"
-                                               ValueChanged="Field_ValueChanged" />
-
-                                    <ComboBox x:Name="SwitchBox" Grid.Row="2" Header="Comutador virtual" HorizontalAlignment="Stretch" SelectedIndex="0">
-                                        <ComboBoxItem Content="Automático (Default Switch)" />
-                                    </ComboBox>
-                                    <ComboBox x:Name="GenerationBox" Grid.Row="2" Grid.Column="1" Header="Geração" HorizontalAlignment="Stretch" SelectedIndex="0">
-                                        <ComboBoxItem Content="Geração 2 (UEFI, recomendado)" />
-                                        <ComboBoxItem Content="Geração 1 (BIOS)" />
-                                    </ComboBox>
-                                </Grid>
-                                <TextBlock x:Name="AdvancedError" Style="{StaticResource FieldError}" />
-
-                                <StackPanel Spacing="4">
-                                    <Grid ColumnSpacing="8">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <TextBox x:Name="FolderBox" Header="Pasta dos discos virtuais"
-                                                 PlaceholderText="Predefinida do Hyper-V" />
-                                        <Button Grid.Column="1" Content="Procurar…" VerticalAlignment="Bottom" Click="BrowseFolderButton_Click" />
-                                        <Button Grid.Column="2" Content="Repor" VerticalAlignment="Bottom" Click="ResetFolderButton_Click" />
-                                    </Grid>
-                                </StackPanel>
-
-                                <StackPanel Spacing="4">
-                                    <TextBox x:Name="HashBox" Header="SHA-256 esperado do ISO (opcional)"
-                                             PlaceholderText="64 caracteres hexadecimais"
-                                             FontFamily="Cascadia Mono, Consolas" TextChanged="HashBox_TextChanged" />
-                                    <TextBlock x:Name="HashError" Style="{StaticResource FieldError}" />
-                                    <TextBlock Style="{StaticResource FieldHint}"
-                                               Text="Se indicares o valor, a criação pára antes de copiar o Windows caso o ISO não coincida. Sem valor, só se mostra o SHA-256 de um ISO acabado de descarregar." />
-                                </StackPanel>
-                            </StackPanel>
-                        </Expander.Content>
-                    </Expander>
-                </StackPanel>
-                </ContentControl>
-
-                <!-- Resumo do que está a ser criado (substitui o formulário durante a criação) -->
-                <Border x:Name="SummaryCard" Style="{StaticResource Card}" Visibility="Collapsed">
-                    <Grid ColumnSpacing="12">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <FontIcon Glyph="&#xE7F8;" FontSize="24" VerticalAlignment="Top"
-                                  Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
-                        <StackPanel Grid.Column="1" Spacing="2">
-                            <TextBlock x:Name="SummaryTitle" Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" />
-                            <TextBlock x:Name="SummaryDetail" Style="{StaticResource FieldHint}" />
-                        </StackPanel>
-                    </Grid>
-                </Border>
-
-                <!-- Progresso -->
-                <Border x:Name="ProgressCard" Style="{StaticResource Card}" Visibility="Collapsed">
-                    <StackPanel Spacing="12">
-                        <TextBlock Text="Progresso" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                        <ItemsControl x:Name="StepsList" ItemTemplate="{StaticResource StepTemplate}" />
-                        <ProgressBar x:Name="ProgressBar" IsIndeterminate="True" Minimum="0" Maximum="100" />
-                        <TextBlock x:Name="ProgressHint" Style="{StaticResource FieldHint}" />
-                        <InfoBar x:Name="ResultBar" IsOpen="False" IsClosable="False" />
-
-                        <Expander x:Name="LogExpander" Header="Detalhes" HorizontalAlignment="Stretch"
-                                  HorizontalContentAlignment="Stretch">
-                            <StackPanel Spacing="8">
-                                <ScrollViewer x:Name="LogScroller" Height="150" VerticalScrollBarVisibility="Auto"
-                                              HorizontalScrollBarVisibility="Auto">
-                                    <TextBlock x:Name="LogText" FontFamily="Cascadia Mono, Consolas" FontSize="12"
-                                               IsTextSelectionEnabled="True" />
-                                </ScrollViewer>
+                            <Button HorizontalAlignment="Right" VerticalAlignment="Top" Click="RefreshVms_Click">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <Button Click="CopyLogButton_Click">
-                                        <StackPanel Orientation="Horizontal" Spacing="8">
-                                            <FontIcon Glyph="&#xE8C8;" FontSize="14" />
-                                            <TextBlock Text="Copiar registo" />
-                                        </StackPanel>
-                                    </Button>
-                                    <Button Click="SaveLogButton_Click">
-                                        <StackPanel Orientation="Horizontal" Spacing="8">
-                                            <FontIcon Glyph="&#xE74E;" FontSize="14" />
-                                            <TextBlock Text="Guardar registo…" />
-                                        </StackPanel>
-                                    </Button>
+                                    <FontIcon Glyph="&#xE72C;" FontSize="14" />
+                                    <TextBlock Text="Atualizar" />
                                 </StackPanel>
+                            </Button>
+                        </Grid>
+
+                        <InfoBar x:Name="MachinesBar" IsOpen="False" IsClosable="True" />
+                        <ProgressRing x:Name="MachinesRing" Width="28" Height="28" HorizontalAlignment="Left"
+                                      IsActive="False" Visibility="Collapsed" />
+
+                        <ItemsControl x:Name="VmList" ItemTemplate="{StaticResource VmTemplate}" />
+
+                        <StackPanel x:Name="MachinesEmpty" Visibility="Collapsed" Spacing="8">
+                            <TextBlock Text="Ainda não há máquinas virtuais" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            <TextBlock Style="{StaticResource FieldHint}"
+                                       Text="Cria a primeira no separador Criar." />
+                            <Button Content="Abrir o formulário" HorizontalAlignment="Left" Click="GoToCreate_Click" />
+                        </StackPanel>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- Formulário de criação, aberto a partir de uma versão -->
+                <Grid x:Name="CreatePage">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto">
+                        <StackPanel MaxWidth="820" Margin="24,8,24,24" Spacing="12">
+
+                            <StackPanel x:Name="IntroPanel" Spacing="2" Margin="0,4,0,8">
+                                <TextBlock x:Name="IntroTitle" Text="Criar VM Windows" Style="{StaticResource TitleTextBlockStyle}" />
+                                <TextBlock x:Name="IntroDetail"
+                                           Text="Cria uma máquina virtual Hyper-V com o Windows já instalado. Arranca no ambiente de trabalho, sem passar pelo instalador."
+                                           Style="{StaticResource FieldHint}" />
                             </StackPanel>
-                        </Expander>
-                    </StackPanel>
-                </Border>
-            </StackPanel>
-        </ScrollViewer>
 
-        <!-- Ações sempre visíveis -->
-        <Border Grid.Row="2" Padding="24,12"
-                Background="{ThemeResource LayerOnMicaBaseAltFillColorDefaultBrush}"
-                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
-            <Grid ColumnSpacing="8">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
+                            <InfoBar x:Name="HyperVBar" IsOpen="False" IsClosable="False" Severity="Warning"
+                                     Title="O Hyper-V não está disponível" />
 
-                <!-- Só aparece depois de a VM ser criada: serve se a sessão avançada voltar a recusar a entrada. -->
-                <Button x:Name="FixSessionButton" Visibility="Collapsed" VerticalAlignment="Center"
-                        Click="FixSessionButton_Click"
-                        ToolTipService.ToolTip="Põe a conta da VM nos Administradores e no Ambiente de Trabalho Remoto. A VM é desligada e volta a ligar-se.">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <FontIcon Glyph="&#xE90F;" FontSize="14" />
-                        <TextBlock Text="Corrigir Sessão Avançada" />
-                    </StackPanel>
-                </Button>
+                            <ContentControl x:Name="FormPanel" IsTabStop="False" HorizontalContentAlignment="Stretch">
+                                <StackPanel Spacing="12">
 
-                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-                    <Button x:Name="OpenVmButton" Content="Abrir ligação à VM" Visibility="Collapsed" Click="OpenVmButton_Click" />
-                    <Button x:Name="BackButton" Content="Voltar ao formulário" Visibility="Collapsed" Click="BackButton_Click" />
-                    <Button x:Name="CancelButton" Content="Cancelar" Visibility="Collapsed" Click="CancelButton_Click" />
-                    <Button x:Name="CreateButton" Content="Criar a VM" Style="{StaticResource AccentButtonStyle}"
-                            MinWidth="140" Click="CreateButton_Click" />
-                </StackPanel>
+                                    <Border Style="{StaticResource Card}">
+                                        <StackPanel Spacing="12">
+                                            <TextBlock Text="Imagem do Windows" Style="{StaticResource BodyStrongTextBlockStyle}" />
+
+                                            <!-- Sem nenhuma imagem: explica o que fazer, em vez de deixar um formulário vazio. -->
+                                            <InfoBar x:Name="NoImageBar" IsOpen="False" IsClosable="False" Severity="Informational"
+                                                     Title="Ainda não há nenhum Windows descarregado"
+                                                     Message="Descarrega um no catálogo ou escolhe um ficheiro .iso, .esd ou .wim que já tenhas neste PC.">
+                                                <InfoBar.ActionButton>
+                                                    <Button Content="Ir para o catálogo" Click="GoToCatalog_Click" />
+                                                </InfoBar.ActionButton>
+                                            </InfoBar>
+
+                                            <!-- Uma descarga no catálogo ainda a correr: a imagem aparece aqui quando terminar. -->
+                                            <InfoBar x:Name="DownloadBar" IsOpen="False" IsClosable="False" Severity="Informational" />
+
+                                            <StackPanel Spacing="4">
+                                                <Grid ColumnSpacing="8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <ComboBox x:Name="IsoBox" Header="Versão a instalar" HorizontalAlignment="Stretch"
+                                                              PlaceholderText="Nenhum Windows descarregado"
+                                                              DisplayMemberPath="Label" SelectionChanged="IsoBox_SelectionChanged" />
+                                                    <Button Grid.Column="1" Content="Procurar no PC…" VerticalAlignment="Bottom"
+                                                            Click="BrowseIso_Click"
+                                                            ToolTipService.ToolTip="Usa um ficheiro .iso, .esd ou .wim que já tenhas" />
+                                                </Grid>
+                                                <TextBlock x:Name="IsoError" Style="{StaticResource FieldError}" />
+                                                <TextBlock x:Name="IsoDetail" Style="{StaticResource FieldHint}" Visibility="Collapsed" />
+                                            </StackPanel>
+
+                                            <!-- Só aparece quando há mais do que uma edição para escolher (um ficheiro próprio). -->
+                                            <StackPanel x:Name="EditionPanel" Spacing="4" Visibility="Collapsed">
+                                                <Grid ColumnSpacing="8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <ComboBox x:Name="EditionBox" Header="Edição"
+                                                              HorizontalAlignment="Stretch" SelectionChanged="Field_Changed" />
+                                                    <ProgressRing x:Name="EditionRing" Grid.Column="1" Width="20" Height="20"
+                                                                  VerticalAlignment="Bottom" Margin="0,0,4,8" IsActive="False" Visibility="Collapsed" />
+                                                </Grid>
+                                                <TextBlock x:Name="EditionError" Style="{StaticResource FieldError}" />
+                                                <TextBlock x:Name="EditionHint" Style="{StaticResource FieldHint}" Visibility="Collapsed" />
+                                            </StackPanel>
+
+                                            <HyperlinkButton x:Name="CatalogLink" Padding="0" HorizontalAlignment="Left" Click="GoToCatalog_Click">
+                                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                                    <FontIcon Glyph="&#xE896;" FontSize="14" />
+                                                    <TextBlock Text="Descarregar outro Windows no catálogo" />
+                                                </StackPanel>
+                                            </HyperlinkButton>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <Border Style="{StaticResource Card}">
+                                        <StackPanel Spacing="4">
+                                            <TextBlock Text="Máquina virtual" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,0,0,8" />
+                                            <TextBox x:Name="NameBox" Header="Nome" Text="LABWIN10" TextChanged="NameBox_TextChanged" />
+                                            <TextBlock x:Name="NameError" Style="{StaticResource FieldError}" />
+                                            <TextBlock x:Name="NameHint" Style="{StaticResource FieldHint}" />
+                                        </StackPanel>
+                                    </Border>
+
+                                    <Border Style="{StaticResource Card}">
+                                        <StackPanel Spacing="4">
+                                            <TextBlock Text="Conta local" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,0,0,8" />
+                                            <TextBox x:Name="UserBox" Header="Utilizador" Text="Lab" TextChanged="Field_TextChanged" />
+                                            <TextBlock x:Name="UserError" Style="{StaticResource FieldError}" />
+                                            <PasswordBox x:Name="PasswordBox" Header="Palavra-passe" Password="Lab12345"
+                                                         PasswordRevealMode="Peek" PasswordChanged="PasswordBox_PasswordChanged" Margin="0,8,0,0" />
+                                            <TextBlock x:Name="PasswordError" Style="{StaticResource FieldError}" />
+                                            <CheckBox x:Name="SaveCredsBox" Content="Guardar estas credenciais no gestor de VMs"
+                                                      IsChecked="True" Margin="0,8,0,0" />
+                                            <TextBlock Style="{StaticResource FieldHint}"
+                                                       Text="Ficam só neste PC, com a palavra-passe cifrada para a tua conta do Windows. Podes vê-las ou esquecê-las depois, em Máquinas." />
+                                        </StackPanel>
+                                    </Border>
+
+                                    <Expander x:Name="AdvancedExpander" Header="Opções avançadas"
+                                              HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                                        <Expander.Content>
+                                            <StackPanel Spacing="12">
+                                                <Grid ColumnSpacing="12" RowSpacing="12">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <Grid.RowDefinitions>
+                                                        <RowDefinition Height="Auto" />
+                                                        <RowDefinition Height="Auto" />
+                                                        <RowDefinition Height="Auto" />
+                                                    </Grid.RowDefinitions>
+
+                                                    <NumberBox x:Name="StartMemBox" Header="Memória inicial (GB)" Value="4" Minimum="2" Maximum="64"
+                                                               SpinButtonPlacementMode="Inline" SmallChange="1" HorizontalAlignment="Stretch"
+                                                               ValueChanged="Field_ValueChanged" />
+                                                    <NumberBox x:Name="MaxMemBox" Grid.Column="1" Header="Memória máxima (GB)" Value="8" Minimum="2" Maximum="64"
+                                                               SpinButtonPlacementMode="Inline" SmallChange="1" HorizontalAlignment="Stretch"
+                                                               ValueChanged="Field_ValueChanged" />
+
+                                                    <NumberBox x:Name="CpuBox" Grid.Row="1" Header="Processadores" Value="4" Minimum="1" Maximum="64"
+                                                               SpinButtonPlacementMode="Inline" SmallChange="1" HorizontalAlignment="Stretch"
+                                                               ValueChanged="Field_ValueChanged" />
+                                                    <NumberBox x:Name="DiskBox" Grid.Row="1" Grid.Column="1" Header="Disco dinâmico (GB)" Value="100" Minimum="40" Maximum="2000"
+                                                               SpinButtonPlacementMode="Inline" SmallChange="10" HorizontalAlignment="Stretch"
+                                                               ValueChanged="Field_ValueChanged" />
+
+                                                    <ComboBox x:Name="SwitchBox" Grid.Row="2" Header="Comutador virtual" HorizontalAlignment="Stretch" SelectedIndex="0">
+                                                        <ComboBoxItem Content="Automático (Default Switch)" />
+                                                    </ComboBox>
+                                                    <ComboBox x:Name="GenerationBox" Grid.Row="2" Grid.Column="1" Header="Geração" HorizontalAlignment="Stretch" SelectedIndex="0">
+                                                        <ComboBoxItem Content="Geração 2 (UEFI, recomendado)" />
+                                                        <ComboBoxItem Content="Geração 1 (BIOS)" />
+                                                    </ComboBox>
+                                                </Grid>
+                                                <TextBlock x:Name="AdvancedError" Style="{StaticResource FieldError}" />
+
+                                                <StackPanel Spacing="4">
+                                                    <Grid ColumnSpacing="8">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBox x:Name="FolderBox" Header="Pasta dos discos virtuais"
+                                                                 PlaceholderText="Predefinida do Hyper-V" />
+                                                        <Button Grid.Column="1" Content="Procurar…" VerticalAlignment="Bottom" Click="BrowseFolderButton_Click" />
+                                                        <Button Grid.Column="2" Content="Repor" VerticalAlignment="Bottom" Click="ResetFolderButton_Click" />
+                                                    </Grid>
+                                                </StackPanel>
+
+                                                <!-- Só para ficheiros escolhidos no PC: as imagens do catálogo são verificadas parte a parte ao descarregar. -->
+                                                <StackPanel x:Name="HashPanel" Spacing="4" Visibility="Collapsed">
+                                                    <TextBox x:Name="HashBox" Header="SHA-256 esperado do ficheiro (opcional)"
+                                                             PlaceholderText="64 caracteres hexadecimais"
+                                                             FontFamily="Cascadia Mono, Consolas" TextChanged="HashBox_TextChanged" />
+                                                    <TextBlock x:Name="HashError" Style="{StaticResource FieldError}" />
+                                                    <TextBlock Style="{StaticResource FieldHint}"
+                                                               Text="Se indicares o valor, a criação pára antes de copiar o Windows caso o ficheiro não coincida. Aplica-se só ao ficheiro escolhido em «Procurar no PC…»." />
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </Expander.Content>
+                                    </Expander>
+                                </StackPanel>
+                            </ContentControl>
+
+                            <Border x:Name="SummaryCard" Style="{StaticResource Card}" Visibility="Collapsed">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <FontIcon Glyph="&#xE7F8;" FontSize="24" VerticalAlignment="Top"
+                                              Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                    <StackPanel Grid.Column="1" Spacing="2">
+                                        <TextBlock x:Name="SummaryTitle" Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock x:Name="SummaryDetail" Style="{StaticResource FieldHint}" />
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+
+                            <Border x:Name="ProgressCard" Style="{StaticResource Card}" Visibility="Collapsed">
+                                <StackPanel Spacing="12">
+                                    <TextBlock Text="Progresso" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <ItemsControl x:Name="StepsList" ItemTemplate="{StaticResource StepTemplate}" />
+                                    <ProgressBar x:Name="ProgressBar" IsIndeterminate="True" Minimum="0" Maximum="100" />
+                                    <TextBlock x:Name="ProgressHint" Style="{StaticResource FieldHint}" />
+                                    <InfoBar x:Name="ResultBar" IsOpen="False" IsClosable="False" />
+
+                                    <Expander x:Name="LogExpander" Header="Detalhes" HorizontalAlignment="Stretch"
+                                              HorizontalContentAlignment="Stretch">
+                                        <StackPanel Spacing="8">
+                                            <ScrollViewer x:Name="LogScroller" Height="150" VerticalScrollBarVisibility="Auto"
+                                                          HorizontalScrollBarVisibility="Auto">
+                                                <TextBlock x:Name="LogText" FontFamily="Cascadia Mono, Consolas" FontSize="12"
+                                                           IsTextSelectionEnabled="True" />
+                                            </ScrollViewer>
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <Button Click="CopyLogButton_Click">
+                                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                                        <FontIcon Glyph="&#xE8C8;" FontSize="14" />
+                                                        <TextBlock Text="Copiar registo" />
+                                                    </StackPanel>
+                                                </Button>
+                                                <Button Click="SaveLogButton_Click">
+                                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                                        <FontIcon Glyph="&#xE74E;" FontSize="14" />
+                                                        <TextBlock Text="Guardar registo…" />
+                                                    </StackPanel>
+                                                </Button>
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Expander>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+
+                    <Border Grid.Row="1" Padding="24,12"
+                            Background="{ThemeResource LayerOnMicaBaseAltFillColorDefaultBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <Button x:Name="FixSessionButton" Visibility="Collapsed" VerticalAlignment="Center"
+                                    Click="FixSessionButton_Click"
+                                    ToolTipService.ToolTip="Põe a conta da VM nos Administradores e no Ambiente de Trabalho Remoto. A VM é desligada e volta a ligar-se.">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <FontIcon Glyph="&#xE90F;" FontSize="14" />
+                                    <TextBlock Text="Corrigir Sessão Avançada" />
+                                </StackPanel>
+                            </Button>
+
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                                <Button x:Name="OpenVmButton" Content="Abrir ligação à VM" Visibility="Collapsed" Click="OpenVmButton_Click" />
+                                <Button x:Name="BackButton" Content="Voltar ao formulário" Visibility="Collapsed" Click="BackButton_Click" />
+                                <Button x:Name="CancelButton" Content="Cancelar" Visibility="Collapsed" Click="CancelButton_Click" />
+                                <Button x:Name="CreateButton" Content="Criar a VM" Style="{StaticResource AccentButtonStyle}"
+                                        MinWidth="140" Click="CreateButton_Click" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                </Grid>
             </Grid>
-        </Border>
+        </NavigationView>
     </Grid>
 </Window>

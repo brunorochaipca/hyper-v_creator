@@ -1,14 +1,14 @@
 ﻿<#
 .SYNOPSIS
-  Cria uma VM Hyper-V com o Windows 10 22H2 e instala-o.
+  Cria uma VM Hyper-V com o Windows já instalado.
 
 .DESCRIPTION
   Adaptado de https://gist.github.com/jhochwald/bc968bfafaef0359ce2e2913bb703f9e
-  Descarrega o ISO oficial (Windows 10 22H2, Home/Pro/Edu, português de Portugal, x64)
-  pelos servidores da Microsoft, via Fido (https://github.com/pbatard/Fido). Copia o
-  Windows 10 Pro para o disco da VM nesta máquina, por isso a VM arranca já no Windows
-  e não entra no instalador. A primeira sessão ainda mostra "A preparar o Windows" e
-  entra com a conta local. A chave pública do Windows 10 Pro não ativa o Windows.
+  A descarga do catálogo pede uma edição (Pro ou Home) ao Windows Update e guarda só
+  essa imagem, em português de Portugal. Copia a edição pedida para o disco da VM nesta
+  máquina, por isso a VM arranca já no Windows e não entra no instalador. A primeira
+  sessão ainda mostra "A preparar o Windows" e entra com a conta local. A instalação
+  não ativa o Windows.
 
   Corre numa consola elevada (o Hyper-V exige administrador).
 
@@ -26,6 +26,12 @@ param(
 
     # Só lista as edições do ISO indicado em -IsoPath (uma por linha, "EDICAO:nome") e termina.
     [switch]$ListEditions,
+
+    # Lista os ISO descarregados para a pasta de ISOs (PASTA:caminho e ISO:<tamanho><tab><nome><tab><caminho>).
+    [switch]$ListIsos,
+
+    # Descarrega o ISO oficial para a pasta de ISOs e termina, sem criar uma VM.
+    [switch]$DownloadOnly,
 
     # Só arranca a VM -Client que já existe (por exemplo, depois de faltar memória) e abre a ligação.
     [switch]$StartExisting,
@@ -61,6 +67,17 @@ param(
     # Expressão usada pelo Fido. ^Portuguese$ é Portugal; o Brasil é "Portuguese (Brazil)".
     [string]$Language = "^Portuguese$",
 
+    # Versão pedida ao Fido. O Fido v1.72 só tem Windows 11 26H2 e Windows 10 22H2.
+    [ValidateSet("10", "11")]
+    [string]$WindowsVersion = "10",
+
+    [ValidateSet("22H2", "26H2")]
+    [string]$Release = "22H2",
+
+    # Edição pedida na descarga. Cada uma fica num ficheiro à parte.
+    [ValidateSet("Pro", "Home")]
+    [string]$Edition = "Pro",
+
     # Imagem dentro do ISO. No ISO da Microsoft o nome fica em inglês.
     [string]$ImageName = "Windows 10 Pro",
 
@@ -73,6 +90,11 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+
+# Na consola, -WindowsVersion 11 sem -ImageName ia procurar "Windows 10 Pro" dentro do ISO do Windows 11.
+if ($WindowsVersion -eq "11" -and $ImageName -eq "Windows 10 Pro") {
+    $ImageName = "Windows 11 Pro"
+}
 
 # O Fido é descarregado de uma versão fixa e o ficheiro é verificado, em vez de usar o "master".
 # Para atualizar: escolhe uma versão em https://github.com/pbatard/Fido/releases e calcula o SHA-256 do Fido.ps1 dessa versão.
@@ -112,7 +134,263 @@ function Get-SafeComputerName([string]$Name, [string]$Account) {
     return $clean
 }
 
-function Get-MicrosoftIso([string]$Destination, [string]$FidoLanguage) {
+function Get-IsoLibraryPath {
+    Import-Module Hyper-V
+    $root = (Get-VMHost).VirtualHardDiskPath
+    if (-not $root) { $root = "C:\Hyper-V\Virtual Hard Disks" }
+    return Join-Path $root "ISOs"
+}
+
+# O wimlib junta as partes do Windows Update numa imagem. É descarregado de uma versão fixa e verificado.
+$WimlibVersion = "1.14.5"
+$WimlibSha256 = "2F446D6FA3866582175F1A22A7BE198EEEE0AEC7ABA5B4E04AD25C99EAE2D265"
+$WimlibUrl = "https://wimlib.net/downloads/wimlib-$WimlibVersion-windows-x86_64-bin.zip"
+
+function Invoke-UupApi([string]$Name, [hashtable]$Query) {
+    $url = "https://api.uupdump.net/$Name.php"
+    for ($try = 1; $try -le 3; $try++) {
+        try {
+            return Invoke-RestMethod -Uri $url -Body $Query -TimeoutSec 60
+        } catch {
+            if ($try -eq 3) { throw "Não consegui falar com o índice de compilações ($Name): $($_.Exception.Message)" }
+            Start-Sleep -Seconds (2 * $try)
+        }
+    }
+}
+
+function ConvertTo-BuildRank([string]$Build) {
+    $parts = $Build.Split(".")
+    $major = 0L
+    $minor = 0L
+    [void][long]::TryParse($parts[0], [ref]$major)
+    if ($parts.Length -gt 1) { [void][long]::TryParse($parts[1], [ref]$minor) }
+    return ($major * 1000000) + $minor
+}
+
+function Get-RetailUpdate([string]$WindowsVersion, [string]$Release) {
+    $search = if ($WindowsVersion -eq "11") { "Windows 11, version $Release" } else { "Feature update to Windows 10, version $Release" }
+    $title = if ($WindowsVersion -eq "11") { "^Windows 11, version $([regex]::Escape($Release)) \(" } else { "^Feature update to Windows 10, version $([regex]::Escape($Release)) \(" }
+    Write-Host "A procurar a compilação de retalho do Windows $WindowsVersion $Release..."
+    $listed = Invoke-UupApi "listid" @{ search = $search; sortByDate = 1 }
+    $builds = @()
+    foreach ($property in @($listed.response.builds.PSObject.Properties)) {
+        $info = $property.Value
+        if ([string]$info.arch -ne "amd64") { continue }
+        if ([string]$info.title -notmatch $title) { continue }
+        $builds += $info
+    }
+    $retail = @()
+    foreach ($build in @($builds | Select-Object -First 15)) {
+        $langs = Invoke-UupApi "listlangs" @{ id = $build.uuid }
+        if ([string]$langs.response.updateInfo.ring -eq "RETAIL") { $retail += $build }
+    }
+    if (@($retail).Count -eq 0) { throw "Não encontrei uma compilação de retalho para o Windows $WindowsVersion $Release." }
+    return @($retail | Sort-Object { ConvertTo-BuildRank $_.build } -Descending)[0]
+}
+
+function Get-UupFileList([string]$UpdateId, [string]$UupEdition) {
+    $body = Invoke-UupApi "get" @{ id = $UpdateId; lang = "pt-pt"; edition = $UupEdition }
+    $files = @()
+    foreach ($property in @($body.response.files.PSObject.Properties)) {
+        $item = $property.Value
+        if (-not $item.url) { throw "A lista de ficheiros não trouxe um link para $($property.Name)." }
+        $files += [pscustomobject]@{
+            Name = [string]$property.Name
+            Url = [string]$item.url
+            Sha1 = ([string]$item.sha1).ToUpperInvariant()
+            Size = [int64]$item.size
+        }
+    }
+    if (@($files).Count -eq 0) { throw "A compilação não tem ficheiros para esta edição." }
+    return $files
+}
+
+function Save-UupFiles($Files, [string]$Directory) {
+    New-Item -ItemType Directory -Path $Directory -Force | Out-Null
+    $pending = @()
+    foreach ($file in @($Files)) {
+        $dest = Join-Path $Directory $file.Name
+        if (Test-Path -LiteralPath $dest) {
+            $length = (Get-Item -LiteralPath $dest).Length
+            if ($length -eq $file.Size -and (Get-FileHash -LiteralPath $dest -Algorithm SHA1).Hash -eq $file.Sha1) { continue }
+            Remove-Item -LiteralPath $dest -Force
+        }
+        $pending += $file
+    }
+    $pending = @($pending)
+    $total = [int64]0
+    $already = [int64]0
+    foreach ($file in @($Files)) { $total += [int64]$file.Size }
+    if ($pending.Count -eq 0) {
+        Write-Host "##DESCARGA:100|$([int]($total / 1MB))|$([int]($total / 1MB))"
+        return
+    }
+    foreach ($file in @($Files)) {
+        if (@($pending.Name) -notcontains $file.Name) { $already += [int64]$file.Size }
+    }
+
+    Import-Module BitsTransfer
+    $sources = @($pending | ForEach-Object { $_.Url })
+    $destinations = @($pending | ForEach-Object { Join-Path $Directory $_.Name })
+    $job = Start-BitsTransfer -Source $sources -Destination $destinations -DisplayName "CriarVmWindows" -Asynchronous
+    try {
+        while ($true) {
+            $job = Get-BitsTransfer -JobId $job.JobId
+            $state = [string]$job.JobState
+            if ($state -eq "Transferred") { break }
+            if ($state -in "Error", "Cancelled") { throw "A descarga falhou ($state). $($job.ErrorDescription)" }
+            if ($state -eq "Suspended") { Resume-BitsTransfer -BitsJob $job -Asynchronous | Out-Null }
+            if ($total -gt 0) {
+                $done = $already + [int64]$job.BytesTransferred
+                if ($done -gt $total) { $done = $total }
+                $percent = [int](100 * $done / $total)
+                Write-Host "##DESCARGA:$percent|$([int]($done / 1MB))|$([int]($total / 1MB))"
+            }
+            Start-Sleep -Seconds 1
+        }
+        Complete-BitsTransfer -BitsJob $job
+    } catch {
+        Remove-BitsTransfer -BitsJob $job -ErrorAction SilentlyContinue
+        throw
+    }
+
+    foreach ($file in $pending) {
+        $dest = Join-Path $Directory $file.Name
+        $actual = (Get-FileHash -LiteralPath $dest -Algorithm SHA1).Hash
+        if ($actual -ne $file.Sha1) {
+            Remove-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue
+            throw "INTEGRIDADE: O ficheiro $($file.Name) não coincide com o publicado."
+        }
+    }
+}
+
+function Get-WimlibImagex {
+    $dir = Join-Path $env:TEMP "wimlib-$WimlibVersion"
+    $exe = Join-Path $dir "wimlib-imagex.exe"
+    if ((Test-Path -LiteralPath $exe) -and (Test-Path -LiteralPath (Join-Path $dir "libwim-15.dll"))) { return $exe }
+    $zip = Join-Path $env:TEMP "wimlib-$WimlibVersion-windows-x86_64-bin.zip"
+    Write-Host "##DETALHE:A obter a ferramenta que junta a imagem..."
+    Invoke-WebRequest -UseBasicParsing -Uri $WimlibUrl -OutFile $zip
+    $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+    if ($hash -ne $WimlibSha256) {
+        Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
+        throw "INTEGRIDADE: A ferramenta de imagem não é a esperada (SHA-256 $hash)."
+    }
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    Expand-Archive -LiteralPath $zip -DestinationPath $dir -Force
+    if (-not (Test-Path -LiteralPath $exe)) { throw "A ferramenta de imagem não trouxe o wimlib-imagex.exe." }
+    return $exe
+}
+
+function Remove-WorkTree([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path)) { return }
+    $full = [IO.Path]::GetFullPath($Path)
+    if (-not $full.StartsWith("\\")) { $full = "\\?\$full" }
+    & cmd.exe /c "rmdir /s /q `"$full`"" | Out-Null
+}
+
+function Convert-UupToInstallEsd([string]$Directory, [string]$Destination, [string]$EditionId, [string]$ImageName) {
+    $imagex = Get-WimlibImagex
+    $expand = Join-Path $env:SystemRoot "System32\expand.exe"
+    $ref = Join-Path $Directory "ref"
+    New-Item -ItemType Directory -Path $ref -Force | Out-Null
+    Remove-WorkTree (Join-Path $Directory "scratch")
+    # O expand.exe não aceita caminhos longos. A pasta da biblioteca já é comprida, por isso a extração
+    # de cada pacote fica na raiz da unidade (C:\cvm), onde os nomes internos do Windows ainda cabem.
+    $unpack = Join-Path (Get-DriveRoot $Destination) "cvm"
+    Remove-WorkTree $unpack
+
+    try {
+    foreach ($cab in @(Get-ChildItem -LiteralPath $Directory -Filter *.cab -File)) {
+        if ($cab.Name -match '(?i)Windows.*-KB|SSU-|RetailDemo|Holographic-Desktop-FOD') { continue }
+        $captured = Join-Path $ref "$($cab.BaseName).esd"
+        if (Test-Path -LiteralPath $captured) { continue }
+        Remove-WorkTree $unpack
+        New-Item -ItemType Directory -Path $unpack | Out-Null
+        & $expand "-F:update.mum" $cab.FullName $unpack | Out-Null
+        $mum = Get-ChildItem -LiteralPath $unpack -Filter update.mum -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $mum) { continue }
+        Write-Host "A preparar $($cab.BaseName)..."
+        Remove-WorkTree $unpack
+        New-Item -ItemType Directory -Path $unpack | Out-Null
+        & $expand "-F:*" $cab.FullName $unpack | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Não consegui extrair $($cab.Name)." }
+        & $imagex capture $unpack $captured "--compress=XPRESS" "--no-acls" "--norpfix" "Edition Package" "Edition Package"
+        if ($LASTEXITCODE -ne 0) { throw "Não consegui converter $($cab.Name) para a imagem." }
+    }
+    } finally {
+        Remove-WorkTree $unpack
+    }
+
+    $PSNativeCommandUseErrorActionPreference = $false
+    $metadata = $null
+    foreach ($esd in @(Get-ChildItem -LiteralPath $Directory -Filter *.esd -File)) {
+        # Os pacotes descarregados são ESD de uma só imagem. Só o ESD da edição, como
+        # professional_pt-pt.esd, tem o índice 3 com o Windows.
+        if ($esd.Name -like "Microsoft*") { continue }
+        $summary = & $imagex info $esd.FullName 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 0 -or $summary -notmatch "Image Count:\s*([0-9]+)" -or [int]$Matches[1] -lt 3) { continue }
+        $info = & $imagex info $esd.FullName 3 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 0) { continue }
+        if ($info -match "(?im)^Edition ID:\s*$([regex]::Escape($EditionId))\s*$") {
+            $metadata = $esd.FullName
+            break
+        }
+    }
+    if (-not $metadata) { throw "As partes descarregadas não incluem a edição $EditionId." }
+
+    $install = Join-Path $Directory "install.esd"
+    if (Test-Path -LiteralPath $install) { Remove-Item -LiteralPath $install -Force }
+    Write-Host "##DETALHE:A criar a imagem. O processador fica ocupado durante vários minutos."
+    $arguments = @("export", $metadata, "3", $install, "--ref=$Directory\*.esd", "--compress=LZMS", "--solid")
+    if (@(Get-ChildItem -LiteralPath $ref -Filter *.esd -File -ErrorAction SilentlyContinue).Count -gt 0) {
+        $arguments += "--ref=$ref\*.esd"
+    }
+    & $imagex @arguments
+    if ($LASTEXITCODE -ne 0) { throw "Não consegui juntar a imagem da edição." }
+
+    $winre = Join-Path $Directory "winre.wim"
+    & $imagex export $metadata 2 $winre "--compress=LZX" "--boot"
+    if ($LASTEXITCODE -eq 0) {
+        $command = "add '$winre' '\Windows\System32\Recovery\winre.wim'"
+        & $imagex update $install 1 "--command=$command" | Out-Null
+    }
+
+    & $imagex info $install 1 $ImageName $ImageName | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Não consegui dar nome à imagem." }
+    Move-Item -LiteralPath $install -Destination $Destination -Force
+}
+
+function Get-EditionImage([string]$Destination, [string]$WindowsVersion, [string]$Release, [string]$Edition) {
+    $ProgressPreference = "SilentlyContinue"
+    if ((Test-Path -LiteralPath $Destination) -and ((Get-Item -LiteralPath $Destination).Length -gt 2GB)) {
+        Write-Host "Imagem já presente: $Destination"
+        return
+    }
+    $uupEdition = if ($Edition -eq "Home") { "core" } else { "professional" }
+    $editionId = if ($Edition -eq "Home") { "Core" } else { "Professional" }
+    $imageName = "$(if ($WindowsVersion -eq '11') { 'Windows 11' } else { 'Windows 10' }) $(if ($Edition -eq 'Home') { 'Home' } else { 'Pro' })"
+    $update = Get-RetailUpdate $WindowsVersion $Release
+    Write-Host "Compilação $($update.build)."
+    $files = Get-UupFileList $update.uuid $uupEdition
+    $parts = "$Destination.parts"
+    Write-Host "##ISO:$parts"
+    $root = Get-DriveRoot $Destination
+    if (-not $root.StartsWith("\\")) {
+        $drive = Get-PSDrive -Name $root.Substring(0, 1) -PSProvider FileSystem -ErrorAction SilentlyContinue
+        $need = [int64]16GB
+        if ($drive -and [int64]$drive.Free -lt $need) {
+            $freeGb = [math]::Round($drive.Free / 1GB, 1)
+            throw "ESPACO: A unidade $root tem só $freeGb GB livres e são precisos cerca de 16 GB para descarregar as partes e criar a imagem."
+        }
+    }
+    Save-UupFiles $files $parts
+    Write-Host "##DETALHE:A juntar a imagem..."
+    Convert-UupToInstallEsd $parts $Destination $editionId $imageName
+    Remove-Item -LiteralPath $parts -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+function Get-MicrosoftIso([string]$Destination, [string]$FidoLanguage, [string]$WindowsVersion = "10", [string]$Release = "22H2") {
     if ((Test-Path $Destination) -and ((Get-Item $Destination).Length -gt 4GB)) {
         Write-Host "ISO já presente: $Destination"
         return
@@ -128,10 +406,15 @@ function Get-MicrosoftIso([string]$Destination, [string]$FidoLanguage) {
         throw "INTEGRIDADE: O Fido descarregado não é o esperado (SHA-256 $fidoHash em vez de $FidoSha256). Por segurança não foi executado."
     }
 
-    Write-Host "A pedir o link do ISO à Microsoft (Windows 10 22H2, $FidoLanguage, x64)..."
-    $output = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $fido -Win "10" -Rel "22H2" -Ed "Home/Pro" -Lang $FidoLanguage -Arch "x64" -GetUrl
+    Write-Host "A pedir o link do ISO à Microsoft (Windows $WindowsVersion $Release, $FidoLanguage, x64)..."
+    $output = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $fido -Win $WindowsVersion -Rel $Release -Ed "Home/Pro" -Lang $FidoLanguage -Arch "x64" -GetUrl
     if ($LASTEXITCODE -ne 0) {
-        throw "O Fido não devolveu o link (código $LASTEXITCODE).`n$($output -join "`n")`nLista de línguas: powershell -File `"$fido`" -Win 10 -Rel 22H2 -Ed Home/Pro -Lang List"
+        $joined = $output -join "`n"
+        if ($joined -match 'Sentinel') {
+            $page = if ($WindowsVersion -eq "11") { "windows11" } else { "windows10" }
+            throw "A Microsoft recusou o link automático (Sentinel). O pedido do ISO foi bloqueado nesta rede. Descarrega o ficheiro em https://www.microsoft.com/software-download/$page e, no separador Criar, escolhe «Procurar no PC…»."
+        }
+        throw "O Fido não devolveu o link (código $LASTEXITCODE). $joined"
     }
     $url = @($output) | Where-Object { "$_" -match "^https://" } | Select-Object -Last 1
     if (-not $url) {
@@ -493,7 +776,7 @@ function Clear-WorkingMounts([string]$DiskPath, [string]$IsoPath, [string[]]$Let
     try {
     foreach ($letter in @($Letters)) { Remove-AssignedDriveLetter $letter }
 
-    if ($IsoPath -and (Test-Path -LiteralPath $IsoPath)) {
+    if ($IsoPath -and [IO.Path]::GetExtension($IsoPath) -eq ".iso" -and (Test-Path -LiteralPath $IsoPath)) {
         $image = Get-DiskImage -ImagePath $IsoPath -ErrorAction SilentlyContinue
         if ($image -and $image.Attached) {
             $volume = $image | Get-Volume -ErrorAction SilentlyContinue
@@ -514,19 +797,25 @@ function Install-WindowsOffline([string]$DiskPath, [string]$Iso, [int]$VmGenerat
     $vhdMounted = $false
     $letters = @()
     try {
-        Write-Host "A montar o ISO..."
-        $isoLetter = Mount-WindowsIso $Iso
-        $isoMounted = $true
-        $letters += [string]$isoLetter
-        $imageFile = @("install.wim", "install.esd") |
-            ForEach-Object { Join-Path "${isoLetter}:\sources" $_ } |
-            Where-Object { Test-Path $_ } |
-            Select-Object -First 1
-        if (-not $imageFile) { throw "O ISO não contém sources\install.wim nem sources\install.esd." }
+        $imageExt = [IO.Path]::GetExtension($Iso)
+        if ($imageExt -in ".esd", ".wim") {
+            Write-Host "A ler a imagem..."
+            $imageFile = $Iso
+        } else {
+            Write-Host "A montar o ISO..."
+            $isoLetter = Mount-WindowsIso $Iso
+            $isoMounted = $true
+            $letters += [string]$isoLetter
+            $imageFile = @("install.wim", "install.esd") |
+                ForEach-Object { Join-Path "${isoLetter}:\sources" $_ } |
+                Where-Object { Test-Path $_ } |
+                Select-Object -First 1
+            if (-not $imageFile) { throw "O ISO não contém sources\install.wim nem sources\install.esd." }
+        }
         $edition = Get-WindowsImage -ImagePath $imageFile | Where-Object { $_.ImageName -eq $EditionName } | Select-Object -First 1
         if (-not $edition) {
             $names = (Get-WindowsImage -ImagePath $imageFile | ForEach-Object { $_.ImageName }) -join ", "
-            throw "A edição '$EditionName' não está no ISO. Edições disponíveis: $names"
+            throw "A edição '$EditionName' não está na imagem. Edições disponíveis: $names"
         }
 
         Write-Host "A preparar o disco..."
@@ -594,7 +883,12 @@ if (-not (Test-Administrator)) {
 }
 
 if ($ListEditions) {
-    if (-not $IsoPath -or -not (Test-Path -LiteralPath $IsoPath)) { throw "Indica com -IsoPath um ISO que exista." }
+    if (-not $IsoPath -or -not (Test-Path -LiteralPath $IsoPath)) { throw "Indica com -IsoPath uma imagem que exista." }
+    $imageExt = [IO.Path]::GetExtension($IsoPath)
+    if ($imageExt -in ".esd", ".wim") {
+        Get-WindowsImage -ImagePath $IsoPath | ForEach-Object { Write-Output "EDICAO:$($_.ImageName)" }
+        exit 0
+    }
     $listLetter = $null
     $names = @()
     $lastError = $null
@@ -620,6 +914,30 @@ if ($ListEditions) {
     } finally {
         Clear-WorkingMounts -IsoPath $IsoPath -Letters @($listLetter)
     }
+    exit 0
+}
+
+if ($ListIsos) {
+    $library = Get-IsoLibraryPath
+    Write-Output "PASTA:$library"
+    if (Test-Path -LiteralPath $library) {
+        Get-ChildItem -LiteralPath $library -File |
+            Where-Object { $_.Extension -in ".iso", ".esd", ".wim" } |
+            ForEach-Object { "ISO:`t$($_.Length)`t$($_.Name)`t$($_.FullName)" }
+    }
+    exit 0
+}
+
+if ($DownloadOnly) {
+    $library = Get-IsoLibraryPath
+    New-Item -ItemType Directory -Path $library -Force | Out-Null
+    if (-not $IsoPath) {
+        $IsoPath = Join-Path $library "Win${WindowsVersion}_${Release}_pt-PT_${Edition}_x64.esd"
+    }
+    Write-Host "##PASSO:1"
+    Write-Host "##ISO:$IsoPath.parts"
+    Get-EditionImage -Destination $IsoPath -WindowsVersion $WindowsVersion -Release $Release -Edition $Edition
+    Write-Host "Imagem pronta: $IsoPath"
     exit 0
 }
 
@@ -856,16 +1174,21 @@ Stop-IfMemoryIsLow -StartupGb $StartMem
 
 $computerName = Get-SafeComputerName $Client $UserName
 $disk = Join-Path $Path "$Client.vhdx"
+$imageWasSupplied = $PSBoundParameters.ContainsKey("IsoPath") -and $IsoPath
 if (-not $IsoPath) {
-    $IsoPath = Join-Path $Path "Win10_22H2_pt-PT_x64.iso"
+    $IsoPath = Join-Path $Path "Win${WindowsVersion}_${Release}_pt-PT_x64.iso"
 }
 if (Test-Path $disk) { throw "O disco já existe: $disk" }
 
-$needsDownload = -not ((Test-Path -LiteralPath $IsoPath) -and ((Get-Item -LiteralPath $IsoPath).Length -gt 4GB))
+$imagePresent = (Test-Path -LiteralPath $IsoPath) -and ((Get-Item -LiteralPath $IsoPath).Length -gt 1GB)
+if ($imageWasSupplied -and -not $imagePresent) { throw "A imagem '$IsoPath' não existe ou está incompleta." }
+$needsDownload = -not $imagePresent
 Stop-IfDiskIsLow -VmFolder $Path -Iso $IsoPath -NeedsDownload $needsDownload -DiskSizeGb $DiskSize
 
 Write-Host "##ISO:$IsoPath"
-Get-MicrosoftIso -Destination $IsoPath -FidoLanguage $Language
+if ($needsDownload) {
+    Get-MicrosoftIso -Destination $IsoPath -FidoLanguage $Language -WindowsVersion $WindowsVersion -Release $Release
+}
 Confirm-IsoHash -Iso $IsoPath -Expected $IsoSha256 -Downloaded $script:IsoWasDownloaded
 
 Write-Host "##PASSO:2"

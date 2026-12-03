@@ -8,7 +8,7 @@
   <Identity
     Name="CriarVmWindows"
     Publisher="CN=CriarVmWindows"
-    Version="2.0.2.0"
+    Version="3.0.0.0"
     ProcessorArchitecture="x64" />
 
   <Properties>

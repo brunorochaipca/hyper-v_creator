@@ -51,6 +51,8 @@ public sealed class VmRunner
           if ($env:VM_SWITCH) { $splat.VSwitch = $env:VM_SWITCH }
           if ($env:VM_PATH) { $splat.Path = $env:VM_PATH }
           if ($env:VM_ISO_SHA256) { $splat.IsoSha256 = $env:VM_ISO_SHA256 }
+          if ($env:VM_WINDOWS) { $splat.WindowsVersion = $env:VM_WINDOWS }
+          if ($env:VM_RELEASE) { $splat.Release = $env:VM_RELEASE }
           & $env:VM_SCRIPT @splat *>&1 | ForEach-Object { $_.ToString() }
           exit 0
         } catch {
@@ -93,6 +95,115 @@ public sealed class VmRunner
           Write-Output $text
           if ($text -like '*MEMORIA:*') { exit 2 }
           exit 1
+        }
+        """;
+
+    private const string VmListCommand = """
+        $ErrorActionPreference = 'Stop'
+        [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+        try {
+          Import-Module Hyper-V
+          Get-VM | ForEach-Object {
+            $gb = [int]($_.MemoryStartup / 1GB)
+            $disks = @((Get-VMHardDiskDrive -VMName $_.Name).Path) -join ';'
+            "VM`t$($_.Name)`t$($_.State)`t$gb`t$($_.ProcessorCount)`t$($_.Generation)`t$disks"
+          }
+          exit 0
+        } catch {
+          Write-Output ('ERRO:' + $_.Exception.Message)
+          exit 1
+        }
+        """;
+
+    private const string ManageCommand = """
+        $ErrorActionPreference = 'Stop'
+        [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+        try {
+          Import-Module Hyper-V
+          $name = $env:VM_CLIENT
+          $vm = Get-VM -Name $name -ErrorAction SilentlyContinue
+          if (-not $vm) { throw "A VM '$name' já não existe." }
+          switch ($env:VM_ACTION) {
+            'start' {
+              if ([string]$vm.State -ne 'Running') { Start-VM -Name $name }
+              Start-Process vmconnect.exe -ArgumentList 'localhost', $name
+            }
+            'stop' { Stop-VM -Name $name -Force }
+            'connect' { Start-Process vmconnect.exe -ArgumentList 'localhost', $name }
+            'remove' {
+              Stop-VM -Name $name -TurnOff -Force -ErrorAction SilentlyContinue
+              $disks = @((Get-VMHardDiskDrive -VMName $name).Path)
+              Remove-VM -Name $name -Force
+              if ($env:VM_DELETE_DISKS -eq '1') {
+                foreach ($disk in $disks) {
+                  if ($disk -and (Test-Path -LiteralPath $disk)) { Remove-Item -LiteralPath $disk -Force }
+                }
+              }
+            }
+            default { throw "Ação desconhecida." }
+          }
+          exit 0
+        } catch {
+          Write-Output ('ERRO:' + $_.Exception.Message)
+          exit 1
+        }
+        """;
+
+    private const string ListIsosCommand = """
+        $ErrorActionPreference = 'Stop'
+        [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+        try {
+          & $env:VM_SCRIPT -ListIsos *>&1 | ForEach-Object { $_.ToString() }
+          exit 0
+        } catch {
+          Write-Output ('ERRO:' + $_.Exception.Message)
+          exit 1
+        }
+        """;
+
+    private const string DownloadCommand = """
+        $ErrorActionPreference = 'Stop'
+        [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+        $OutputEncoding = [Console]::OutputEncoding
+        try {
+          & $env:VM_SCRIPT -DownloadOnly -WindowsVersion $env:VM_WINDOWS -Release $env:VM_RELEASE -Edition $env:VM_EDITION *>&1 | ForEach-Object { $_.ToString() }
+          exit 0
+        } catch {
+          $text = $_.Exception.Message
+          if ([string]::IsNullOrWhiteSpace($text)) { $text = $_.ToString() }
+          Write-Output $text
+          if ($text -like '*ESPACO:*') { exit 3 }
+          if ($text -like '*INTEGRIDADE:*') { exit 4 }
+          exit 1
+        }
+        """;
+
+    private const string DeleteIsoCommand = """
+        $ErrorActionPreference = 'Stop'
+        [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+        try {
+          $path = $env:VM_ISO
+          $image = Get-DiskImage -ImagePath $path -ErrorAction SilentlyContinue
+          if ($image -and $image.Attached) { Dismount-DiskImage -ImagePath $path | Out-Null }
+          Remove-Item -LiteralPath $path -Force
+          exit 0
+        } catch {
+          Write-Output ('ERRO:' + $_.Exception.Message)
+          exit 1
+        }
+        """;
+
+    private const string CancelDownloadCommand = """
+        $ErrorActionPreference = 'SilentlyContinue'
+        Get-BitsTransfer -AllUsers | Where-Object { $_.DisplayName -eq 'CriarVmWindows' } | Remove-BitsTransfer
+        if ($env:VM_ISO -and (Test-Path -LiteralPath $env:VM_ISO)) {
+          $item = Get-Item -LiteralPath $env:VM_ISO
+          if ($item.PSIsContainer) {
+            Remove-Item -LiteralPath $env:VM_ISO -Recurse -Force
+          } elseif ($item.Length -lt 4GB) {
+            Dismount-DiskImage -ImagePath $env:VM_ISO
+            Remove-Item -LiteralPath $env:VM_ISO -Force
+          }
         }
         """;
 
@@ -155,7 +266,7 @@ public sealed class VmRunner
             ["VM_USER"] = options.UserName,
             ["VM_PASSWORD"] = options.Password,
             ["VM_IMAGE"] = options.Edition,
-            ["VM_ISO"] = options.IsoPath ?? "",
+            ["VM_ISO"] = options.IsoPath,
             ["VM_START_MEM"] = options.StartMemGb.ToString(CultureInfo.InvariantCulture),
             ["VM_MAX_MEM"] = options.MaxMemGb.ToString(CultureInfo.InvariantCulture),
             ["VM_CPUS"] = options.Processors.ToString(CultureInfo.InvariantCulture),
@@ -163,7 +274,9 @@ public sealed class VmRunner
             ["VM_GENERATION"] = options.Generation.ToString(CultureInfo.InvariantCulture),
             ["VM_SWITCH"] = options.SwitchName ?? "",
             ["VM_PATH"] = options.Folder ?? "",
-            ["VM_ISO_SHA256"] = options.IsoSha256 ?? ""
+            ["VM_ISO_SHA256"] = options.IsoSha256 ?? "",
+            ["VM_WINDOWS"] = options.WindowsVersion,
+            ["VM_RELEASE"] = options.WindowsRelease
         };
 
         string? isoSeen = null, diskSeen = null, vmSeen = null;
@@ -310,6 +423,208 @@ public sealed class VmRunner
             }
         }
         return null;
+    }
+
+    /// <summary>VMs do Hyper-V, com estado, memória e discos. O erro vem preenchido se a leitura falhar.</summary>
+    public static async Task<(IReadOnlyList<VmListItem> Vms, string? Error)> ListVmsAsync()
+    {
+        var output = new List<string>();
+        try
+        {
+            using var process = CreateProcess(VmListCommand, new Dictionary<string, string>());
+            var exit = await RunToEndAsync(process, output.Add);
+            var error = output.FirstOrDefault(l => l.StartsWith("ERRO:", StringComparison.Ordinal))?[5..].Trim();
+            if (exit != 0)
+                return ([], error ?? "O Hyper-V não respondeu.");
+
+            var vms = new List<VmListItem>();
+            foreach (var line in output)
+            {
+                var parts = line.Split('\t');
+                if (parts.Length < 6 || parts[0] != "VM")
+                    continue;
+                if (!int.TryParse(parts[3], CultureInfo.InvariantCulture, out var memory)
+                    || !int.TryParse(parts[4], CultureInfo.InvariantCulture, out var cpus)
+                    || !int.TryParse(parts[5], CultureInfo.InvariantCulture, out var generation))
+                    continue;
+                var disks = parts.Length > 6 && parts[6].Length > 0
+                    ? parts[6].Split(';', StringSplitOptions.RemoveEmptyEntries)
+                    : [];
+                vms.Add(new VmListItem
+                {
+                    Name = parts[1],
+                    State = parts[2],
+                    MemoryGb = memory,
+                    Processors = cpus,
+                    Generation = generation,
+                    Disks = disks
+                });
+            }
+            return (vms, null);
+        }
+        catch (Exception ex)
+        {
+            return ([], ex.Message);
+        }
+    }
+
+    /// <summary>Inicia, desliga, liga ou elimina uma VM que já existe. Devolve a mensagem de erro, ou nulo.</summary>
+    public static async Task<string?> ManageVmAsync(string name, string action, bool deleteDisks)
+    {
+        var output = new List<string>();
+        try
+        {
+            using var process = CreateProcess(ManageCommand, new Dictionary<string, string>
+            {
+                ["VM_CLIENT"] = name,
+                ["VM_ACTION"] = action,
+                ["VM_DELETE_DISKS"] = deleteDisks ? "1" : "0"
+            });
+            var exit = await RunToEndAsync(process, output.Add);
+            if (exit == 0)
+                return null;
+            return output.FirstOrDefault(l => l.StartsWith("ERRO:", StringComparison.Ordinal))?[5..].Trim()
+                ?? "A operação falhou.";
+        }
+        catch (Exception ex)
+        {
+            return ex.Message;
+        }
+    }
+
+    /// <summary>ISOs na pasta de descargas da aplicação. O erro vem preenchido se a pasta não puder ser lida.</summary>
+    public static async Task<(IReadOnlyList<StoredIso> Files, string? Error)> ListIsosAsync()
+    {
+        var output = new List<string>();
+        try
+        {
+            var script = FindScript()
+                ?? throw new FileNotFoundException("Não encontrei win10vm.ps1 ao lado da aplicação nem nas pastas acima.");
+            using var process = CreateProcess(ListIsosCommand, new Dictionary<string, string>
+            {
+                ["VM_SCRIPT"] = script
+            });
+            var exit = await RunToEndAsync(process, output.Add);
+            var error = output.FirstOrDefault(l => l.StartsWith("ERRO:", StringComparison.Ordinal))?[5..].Trim();
+            if (exit != 0)
+                return ([], error ?? "Não consegui ler a pasta de ISOs.");
+
+            var files = new List<StoredIso>();
+            foreach (var line in output)
+            {
+                if (!line.StartsWith("ISO:\t", StringComparison.Ordinal))
+                    continue;
+                var parts = line.Split('\t');
+                if (parts.Length < 4 || !long.TryParse(parts[1], CultureInfo.InvariantCulture, out var bytes))
+                    continue;
+                files.Add(new StoredIso(parts[2], parts[3], bytes));
+            }
+            return (files, null);
+        }
+        catch (Exception ex)
+        {
+            return ([], ex.Message);
+        }
+    }
+
+    /// <summary>Descarrega o ISO oficial de uma versão para a pasta de ISOs, sem criar uma VM.</summary>
+    public async Task<RunResult> DownloadAsync(WindowsProduct product, DownloadableEdition edition, IProgress<RunnerEvent> progress, CancellationToken cancel)
+    {
+        var script = FindScript()
+            ?? throw new FileNotFoundException("Não encontrei win10vm.ps1 ao lado da aplicação nem nas pastas acima.");
+
+        string? isoSeen = null;
+        var lines = new List<string>();
+        void OnLine(string line)
+        {
+            lock (lines)
+                lines.Add(line);
+            if (line.StartsWith("##ISO:", StringComparison.Ordinal))
+                isoSeen = line["##ISO:".Length..];
+            if (!line.StartsWith("##", StringComparison.Ordinal))
+            {
+                progress.Report(new LogEvent(line));
+                return;
+            }
+            var colon = line.IndexOf(':');
+            if (colon < 0)
+                return;
+            var kind = line[2..colon];
+            var value = line[(colon + 1)..];
+            if (kind == "DETALHE")
+                progress.Report(new DetailEvent(value));
+            else if (kind == "DESCARGA")
+            {
+                var parts = value.Split('|');
+                if (parts.Length == 3
+                    && int.TryParse(parts[0], CultureInfo.InvariantCulture, out var percent)
+                    && long.TryParse(parts[1], CultureInfo.InvariantCulture, out var done)
+                    && long.TryParse(parts[2], CultureInfo.InvariantCulture, out var total))
+                    progress.Report(new DownloadEvent(percent, done, total));
+            }
+        }
+
+        using var process = CreateProcess(DownloadCommand, new Dictionary<string, string>
+        {
+            ["VM_SCRIPT"] = script,
+            ["VM_WINDOWS"] = product.WindowsVersion,
+            ["VM_RELEASE"] = product.WindowsRelease,
+            ["VM_EDITION"] = edition.Id
+        });
+        using var registration = cancel.Register(() => KillTree(process));
+        var exitCode = await RunToEndAsync(process, OnLine);
+        if (cancel.IsCancellationRequested)
+        {
+            await CancelDownloadAsync(isoSeen);
+            return new RunResult(exitCode, null, true);
+        }
+        var notice = FindNotice(lines);
+        if (exitCode != 0 && notice is null)
+        {
+            var text = lines.LastOrDefault(line =>
+                !string.IsNullOrWhiteSpace(line) && !line.StartsWith("##", StringComparison.Ordinal));
+            if (!string.IsNullOrWhiteSpace(text))
+                notice = new RunNotice("DESCARGA", text.Trim());
+        }
+        return new RunResult(exitCode, notice, false);
+    }
+
+    /// <summary>Apaga um ISO descarregado. Devolve a mensagem de erro, ou nulo.</summary>
+    public static async Task<string?> DeleteIsoAsync(string path)
+    {
+        var output = new List<string>();
+        try
+        {
+            using var process = CreateProcess(DeleteIsoCommand, new Dictionary<string, string>
+            {
+                ["VM_ISO"] = path
+            });
+            var exit = await RunToEndAsync(process, output.Add);
+            if (exit == 0)
+                return null;
+            return output.FirstOrDefault(l => l.StartsWith("ERRO:", StringComparison.Ordinal))?[5..].Trim()
+                ?? "Não consegui apagar o ISO.";
+        }
+        catch (Exception ex)
+        {
+            return ex.Message;
+        }
+    }
+
+    private static async Task CancelDownloadAsync(string? iso)
+    {
+        try
+        {
+            using var process = CreateProcess(CancelDownloadCommand, new Dictionary<string, string>
+            {
+                ["VM_ISO"] = iso ?? ""
+            });
+            await RunToEndAsync(process, null);
+        }
+        catch
+        {
+            // A descarga já pode ter terminado.
+        }
     }
 
     /// <summary>Nomes das VMs que já existem no Hyper-V (vazio se não for possível ler).</summary>
