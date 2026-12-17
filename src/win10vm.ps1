@@ -187,7 +187,7 @@ function Get-UupFileList([string]$UpdateId, [string]$UupEdition) {
     return $files
 }
 
-function Save-UupFiles($Files, [string]$Directory) {
+function Save-UupFiles($Files, [string]$Directory, [scriptblock]$Refresh) {
     New-Item -ItemType Directory -Path $Directory -Force | Out-Null
     $pending = @()
     foreach ($file in @($Files)) {
@@ -212,37 +212,67 @@ function Save-UupFiles($Files, [string]$Directory) {
     }
 
     Import-Module BitsTransfer
-    $sources = @($pending | ForEach-Object { $_.Url })
-    $destinations = @($pending | ForEach-Object { Join-Path $Directory $_.Name })
-    $job = Start-BitsTransfer -Source $sources -Destination $destinations -DisplayName "CriarVmWindows" -Asynchronous
-    try {
-        while ($true) {
-            $job = Get-BitsTransfer -JobId $job.JobId
-            $state = [string]$job.JobState
-            if ($state -eq "Transferred") { break }
-            if ($state -in "Error", "Cancelled") { throw "A descarga falhou ($state). $($job.ErrorDescription)" }
-            if ($state -eq "Suspended") { Resume-BitsTransfer -BitsJob $job -Asynchronous | Out-Null }
-            if ($total -gt 0) {
-                $done = $already + [int64]$job.BytesTransferred
-                if ($done -gt $total) { $done = $total }
-                $percent = [int](100 * $done / $total)
-                Write-Host "##DESCARGA:$percent|$([int]($done / 1MB))|$([int]($total / 1MB))"
-            }
-            Start-Sleep -Seconds 1
-        }
-        Complete-BitsTransfer -BitsJob $job
-    } catch {
-        Remove-BitsTransfer -BitsJob $job -ErrorAction SilentlyContinue
-        throw
+
+    # Os links do Windows Update são assinados e expiram em poucos minutos (erro 403). Por isso cada
+    # ficheiro tem o seu trabalho BITS, os links são renovados quando ficam velhos e, se uma parte
+    # falhar, volta a tentar com links novos em vez de desistir.
+    $urls = @{}
+    foreach ($file in $Files) { $urls[$file.Name] = $file.Url }
+    $fetchedAt = Get-Date
+    $renewUrls = {
+        if (-not $Refresh) { return }
+        $fresh = $null
+        try { $fresh = & $Refresh } catch { Write-Host "Não consegui renovar os links: $($_.Exception.Message)"; return }
+        foreach ($item in @($fresh)) { $urls[$item.Name] = $item.Url }
+        Set-Variable -Name fetchedAt -Value (Get-Date) -Scope 1
     }
 
     foreach ($file in $pending) {
         $dest = Join-Path $Directory $file.Name
-        $actual = (Get-FileHash -LiteralPath $dest -Algorithm SHA1).Hash
-        if ($actual -ne $file.Sha1) {
-            Remove-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue
-            throw "INTEGRIDADE: O ficheiro $($file.Name) não coincide com o publicado."
+        $attempt = 0
+        while ($true) {
+            if (((Get-Date) - $fetchedAt).TotalMinutes -ge 4) { & $renewUrls }
+            $job = $null
+            try {
+                $job = Start-BitsTransfer -Source $urls[$file.Name] -Destination $dest -DisplayName "CriarVmWindows" -Asynchronous
+                while ($true) {
+                    $job = Get-BitsTransfer -JobId $job.JobId
+                    $state = [string]$job.JobState
+                    if ($state -eq "Transferred") { break }
+                    if ($state -in "Error", "Cancelled") { throw "A descarga falhou ($state). $($job.ErrorDescription)" }
+                    if ($state -eq "Suspended") { Resume-BitsTransfer -BitsJob $job -Asynchronous | Out-Null }
+                    if ($total -gt 0) {
+                        $done = $already + [int64]$job.BytesTransferred
+                        if ($done -gt $total) { $done = $total }
+                        $percent = [int](100 * $done / $total)
+                        Write-Host "##DESCARGA:$percent|$([int]($done / 1MB))|$([int]($total / 1MB))"
+                    }
+                    Start-Sleep -Seconds 1
+                }
+                Complete-BitsTransfer -BitsJob $job
+                $job = $null
+            } catch {
+                if ($job) { Remove-BitsTransfer -BitsJob $job -ErrorAction SilentlyContinue }
+                Remove-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue
+                $attempt++
+                if ($attempt -ge 5) { throw }
+                Write-Host "A parte $($file.Name) falhou ($($_.Exception.Message)). A renovar os links e a tentar de novo ($attempt/4)..."
+                Start-Sleep -Seconds (3 * $attempt)
+                & $renewUrls
+                continue
+            }
+
+            $actual = (Get-FileHash -LiteralPath $dest -Algorithm SHA1).Hash
+            if ($actual -ne $file.Sha1) {
+                Remove-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue
+                $attempt++
+                if ($attempt -ge 3) { throw "INTEGRIDADE: O ficheiro $($file.Name) não coincide com o publicado." }
+                & $renewUrls
+                continue
+            }
+            break
         }
+        $already += [int64]$file.Size
     }
 }
 
@@ -366,7 +396,8 @@ function Get-EditionImage([string]$Destination, [string]$WindowsVersion, [string
             throw "ESPACO: A unidade $root tem só $freeGb GB livres e são precisos cerca de 16 GB para descarregar as partes e criar a imagem."
         }
     }
-    Save-UupFiles $files $parts
+    $updateId = $update.uuid
+    Save-UupFiles $files $parts { Get-UupFileList $updateId $uupEdition }
     Write-Host "##DETALHE:A juntar a imagem..."
     Convert-UupToInstallEsd $parts $Destination $editionId $imageName
     Remove-Item -LiteralPath $parts -Recurse -Force -ErrorAction SilentlyContinue
@@ -777,9 +808,24 @@ exit
 
         Write-Host "A copiar o $EditionName para o disco. Demora vários minutos..."
         Expand-WindowsImage -ImagePath $imageFile -Index $edition.ImageIndex -ApplyPath "${windowsLetter}:\"
-        $bcdboot = "${windowsLetter}:\Windows\System32\bcdboot.exe"
-        & $bcdboot "${windowsLetter}:\Windows" /s "${systemLetter}:" /f $firmware | Out-Host
-        if ($LASTEXITCODE -ne 0) { throw "O bcdboot falhou com o código $LASTEXITCODE." }
+        # O bcdboot da imagem é de outra compilação e pode não correr neste Windows (por exemplo, código
+        # -1058471934 / 0xC0E90002). Se falhar, usa o bcdboot deste PC, que também escreve os ficheiros de
+        # arranque a partir da pasta Windows da imagem.
+        $bcdbootCandidates = @(
+            "${windowsLetter}:\Windows\System32\bcdboot.exe",
+            (Join-Path $env:SystemRoot "System32\bcdboot.exe")
+        ) | Where-Object { Test-Path -LiteralPath $_ }
+        $bcdbootOk = $false
+        $bcdbootLog = @()
+        foreach ($bcdboot in $bcdbootCandidates) {
+            $output = & $bcdboot "${windowsLetter}:\Windows" /s "${systemLetter}:" /f $firmware 2>&1 | Out-String
+            $code = $LASTEXITCODE
+            if ($output.Trim()) { Write-Host $output.Trim() }
+            if ($code -eq 0) { $bcdbootOk = $true; break }
+            $bcdbootLog += "$bcdboot terminou com o código $code. $($output.Trim())"
+            Write-Host "O bcdboot ($bcdboot) falhou com o código $code."
+        }
+        if (-not $bcdbootOk) { throw "O bcdboot falhou.`n$($bcdbootLog -join "`n")" }
 
         $panther = "${windowsLetter}:\Windows\Panther"
         New-Item -ItemType Directory -Path $panther -Force | Out-Null

@@ -155,7 +155,7 @@
             <Grid>
                 <!-- Catálogo de versões -->
                 <ScrollViewer x:Name="CatalogPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
-                    <StackPanel MaxWidth="860" Margin="24,8,24,24" Spacing="16">
+                    <StackPanel Margin="24,8,24,24" Spacing="16">
                         <StackPanel Spacing="2">
                             <TextBlock Text="Descarregar Windows" Style="{StaticResource TitleTextBlockStyle}" />
                             <TextBlock Style="{StaticResource FieldHint}"
@@ -172,7 +172,7 @@
 
                 <!-- Máquinas já criadas -->
                 <ScrollViewer x:Name="MachinesPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
-                    <StackPanel MaxWidth="860" Margin="24,8,24,24" Spacing="16">
+                    <StackPanel Margin="24,8,24,24" Spacing="16">
                         <Grid>
                             <StackPanel Spacing="2">
                                 <TextBlock Text="Máquinas virtuais" Style="{StaticResource TitleTextBlockStyle}" />
@@ -210,7 +210,7 @@
                     </Grid.RowDefinitions>
 
                     <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto">
-                        <StackPanel MaxWidth="820" Margin="24,8,24,24" Spacing="12">
+                        <StackPanel Margin="24,8,24,24" Spacing="12">
 
                             <StackPanel x:Name="IntroPanel" Spacing="2" Margin="0,4,0,8">
                                 <TextBlock x:Name="IntroTitle" Text="Criar VM Windows" Style="{StaticResource TitleTextBlockStyle}" />
