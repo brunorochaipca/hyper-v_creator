@@ -6,7 +6,7 @@
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
     <RootNamespace>CriarVmWindows</RootNamespace>
     <AssemblyName>CriarVmWindows</AssemblyName>
-    <Version>3.0.2</Version>
+    <Version>3.0.3</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <Platforms>x64</Platforms>
     <PlatformTarget>x64</PlatformTarget>
@@ -43,6 +43,11 @@
   <!-- O script fica ao lado do executável, também depois de publicar. -->
   <ItemGroup>
     <Content Include="..\win10vm.ps1" Link="win10vm.ps1">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <!-- Ficheiros que o script põe dentro da VM (instalar um navegador). -->
+    <Content Include="..\vm\*" Link="vm\%(Filename)%(Extension)">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </Content>

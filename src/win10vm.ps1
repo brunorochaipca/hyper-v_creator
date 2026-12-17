@@ -831,6 +831,23 @@ exit
         New-Item -ItemType Directory -Path $panther -Force | Out-Null
         $utf8 = [Text.UTF8Encoding]::new($false)
         [IO.File]::WriteAllText((Join-Path $panther "unattend.xml"), $UnattendXml, $utf8)
+
+        $scripts = "${windowsLetter}:\Windows\Setup\Scripts"
+        New-Item -ItemType Directory -Path $scripts -Force | Out-Null
+        # Ficheiros da pasta "vm", ao lado deste script: o menu para instalar um navegador e o atalho que o
+        # abre. O .cmd vai para o ambiente de trabalho público (aparece a todos os utilizadores); um .ps1
+        # abriria no Bloco de notas ao fazer duplo clique.
+        $vmFiles = Join-Path $PSScriptRoot "vm"
+        $browserScript = Join-Path $vmFiles "InstalarNavegador.ps1"
+        $browserLauncher = Join-Path $vmFiles "Instalar navegador.cmd"
+        if ((Test-Path -LiteralPath $browserScript) -and (Test-Path -LiteralPath $browserLauncher)) {
+            Copy-Item -LiteralPath $browserScript -Destination $scripts -Force
+            $desktop = "${windowsLetter}:\Users\Public\Desktop"
+            New-Item -ItemType Directory -Path $desktop -Force | Out-Null
+            Copy-Item -LiteralPath $browserLauncher -Destination $desktop -Force
+        } else {
+            Write-Host "Aviso: não encontrei a pasta 'vm' ao lado do script. A VM fica sem o atalho para instalar um navegador."
+        }
     } finally {
         $vhd = $null
         [GC]::Collect()
